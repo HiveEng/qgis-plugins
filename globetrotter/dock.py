@@ -21,7 +21,7 @@ from qgis.PyQt.QtWidgets import (
     QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from . import earthdata, export, satellites, stac
+from . import census, earthdata, export, satellites, stac
 from .net import QgisHttp, qt_map
 from .sources import SourceStore
 from .tasks import FuncTask
@@ -142,6 +142,9 @@ class GlobeTrotterDock(QDockWidget):
         tabs.addTab(self._build_search_tab(), "Search")
         tabs.addTab(self._build_sources_tab(), "Sources")
         tabs.addTab(self._build_satellites_tab(), "Satellites")
+        self.census_tab = self._build_census_tab()
+        tabs.addTab(self.census_tab, "Census")
+        tabs.currentChanged.connect(self._census_tab_shown)
         self.orbits = satellites.OrbitCache(self.store.data)
         self.tabs = tabs
         self.setWidget(tabs)
@@ -345,6 +348,233 @@ class GlobeTrotterDock(QDockWidget):
         r2.addWidget(self.refresh_days)
         lay.addLayout(r2)
         return w
+
+    # ====================================================================== UI: census tab
+    def _build_census_tab(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        self.census_area = QLabel("Uses the Area from the Search tab. No area set yet.")
+        self.census_area.setWordWrap(True)
+        lay.addWidget(self.census_area)
+        form = QFormLayout()
+        self.census_level = QComboBox()
+        for key, (label, *_rest) in census.LEVELS.items():
+            self.census_level.addItem(label, key)
+        form.addRow("Geography", self.census_level)
+        lay.addLayout(form)
+        self.census_filter = QLineEdit()
+        self.census_filter.setPlaceholderText("Find census values (e.g. density, dwellings, income, commute, age)")
+        self.census_filter.textChanged.connect(self._filter_census_list)
+        lay.addWidget(self.census_filter)
+        self.census_list = QListWidget()
+        lay.addWidget(self.census_list, 1)
+        row = QHBoxLayout()
+        self.census_shown_only = QCheckBox("Show ticked only")
+        self.census_shown_only.toggled.connect(lambda _: self._filter_census_list(self.census_filter.text()))
+        row.addWidget(self.census_shown_only)
+        b = QPushButton("Reload list")
+        b.setToolTip("Re-read the list of census values from Statistics Canada")
+        b.clicked.connect(lambda: self._load_census_chars(force=True))
+        row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.census_btn = ProgressButton("Get census data")
+        self.census_btn.clicked.connect(self.run_census)
+        lay.addWidget(self.census_btn)
+        ex = QHBoxLayout()
+        self.census_status = QLabel("")
+        self.census_status.setWordWrap(True)
+        ex.addWidget(self.census_status, 1)
+        self.census_export = QPushButton("Save as…")
+        self.census_export.setToolTip("GeoPackage, CSV (table only) or DXF for AutoCAD, in the Download tab's output CRS")
+        self.census_export.setEnabled(False)
+        self.census_export.clicked.connect(self.export_census)
+        ex.addWidget(self.census_export)
+        lay.addLayout(ex)
+        src = QLabel("Source: " + census.ATTRIBUTION)
+        src.setWordWrap(True)
+        src.setStyleSheet("color: gray")
+        lay.addWidget(src)
+        self.census_layer = None
+        self.tabs_census_loaded = False
+        return w
+
+    def _census_tab_shown(self, idx):
+        if self.tabs.widget(idx) is self.census_tab and not self.tabs_census_loaded:
+            self.tabs_census_loaded = True
+            self._load_census_chars()
+
+    def _load_census_chars(self, force=False):
+        cached = self.store.data.get("census_chars")
+        if cached and not force and time.time() - cached.get("at", 0) < 30 * 86400:
+            self._fill_census_list(cached["codes"])
+            return
+        self.census_status.setText("Loading the list of census values from Statistics Canada…")
+
+        def work(task):
+            return census.load_characteristics(QgisHttp())
+
+        def done(ok, codes, err):
+            if not ok:
+                self.census_status.setText("Couldn't load the census value list (see Log Messages).")
+                from qgis.core import QgsMessageLog
+                QgsMessageLog.logMessage(err or "cancelled", "GlobeTrotter")
+                return
+            self.store.data["census_chars"] = {"at": time.time(), "codes": codes}
+            self.store.save()
+            self._fill_census_list(codes)
+            self.census_status.setText(f"{len(codes)} census values available.")
+
+        self._start("GlobeTrotter: census value list", work, done)
+
+    def _fill_census_list(self, codes):
+        ticked = set(self.store.data.get("census_ticked") or census.default_selection(codes))
+        self.census_list.clear()
+        for code, name in codes:
+            it = QListWidgetItem(name)
+            it.setFlags(it.flags() | CHECKABLE)
+            it.setCheckState(CHECKED if code in ticked else UNCHECKED)
+            it.setData(USER, code)
+            it.setToolTip(f"Census Profile characteristic {code}")
+            self.census_list.addItem(it)
+        self._filter_census_list(self.census_filter.text())
+
+    def _filter_census_list(self, text):
+        t = (text or "").lower()
+        only = self.census_shown_only.isChecked()
+        for i in range(self.census_list.count()):
+            it = self.census_list.item(i)
+            hide = (bool(t) and t not in it.text().lower()) or (only and it.checkState() != CHECKED)
+            it.setHidden(hide)
+
+    def _census_ticked(self):
+        return [(self.census_list.item(i).data(USER), self.census_list.item(i).text())
+                for i in range(self.census_list.count()) if self.census_list.item(i).checkState() == CHECKED]
+
+    def run_census(self):
+        if self.area_rect is None:
+            self.census_status.setText("Set an area on the Search tab first.")
+            return
+        ticked = self._census_ticked()
+        if not ticked:
+            self.census_status.setText("Tick at least one census value (load the list first if it's empty).")
+            return
+        self.store.data["census_ticked"] = [c for c, _n in ticked]
+        self.store.save()
+        level = self.census_level.currentData()
+        bbox = self.bbox_4326()
+        codes = [c for c, _n in ticked]
+
+        def work(task):
+            http = QgisHttp()
+            task.setProgress(2)
+            layer_id, _name = census.find_layer(http, census.LEVELS[level][1])
+            feats = census.fetch_boundaries(http, layer_id, bbox)
+            task.setProgress(25)
+            dguids = sorted({g for g in (census.dguid_for(f["properties"], level) for f in feats) if g})
+            values = census.fetch_values(http, dguids, codes, level, cancelled=task.isCanceled,
+                                         progress=lambda i, n: task.setProgress(25 + 75 * i / max(n, 1)))
+            return feats, values
+
+        def done(ok, result, err):
+            if not ok:
+                self.census_status.setText("Census download failed (details in Log Messages).")
+                from qgis.core import QgsMessageLog
+                QgsMessageLog.logMessage(err or "cancelled", "GlobeTrotter")
+                return
+            feats, values = result
+            self.census_layer = self._census_layer(level, feats, values, ticked)
+            got = sum(1 for v in values.values() if any(x is not None for x in v.values()))
+            self.census_status.setText(f"{len(feats)} {census.LEVELS[level][1]}s in the area, census values for {got}. "
+                                       "Added to the map.")
+            self.census_export.setEnabled(True)
+
+        self._start("GlobeTrotter: census data", work, done, self.census_btn,
+                    lambda p: f"Getting census data… {p:.0f}%")
+
+    def _census_layer(self, level, feats, values, ticked):
+        defaults = {code: short for code, short in census.default_selection(ticked).items()}
+        taken = {"dguid", "uid", "name"}
+        fields = []
+        for code, name in ticked:
+            fname = defaults.get(code) or census.field_name(name, taken)
+            taken.add(fname)
+            fields.append((code, fname, name))
+        label = census.LEVELS[level][0].split(" (")[0]
+        lyr = QgsVectorLayer("MultiPolygon?crs=EPSG:4326", f"Census 2021 – {label}", "memory")
+        pr = lyr.dataProvider()
+        pr.addAttributes([_field("dguid", str), _field("uid", str), _field("name", str)]
+                         + [_field(f, float) for _c, f, _n in fields])
+        lyr.updateFields()
+        for i, (_c, f, n) in enumerate(fields):
+            lyr.setFieldAlias(3 + i, n)
+        out = []
+        for feat in feats:
+            if not feat.get("geometry"):
+                continue
+            props = feat["properties"]
+            g = census.dguid_for(props, level)
+            v = values.get(g, {})
+            qf = QgsFeature(lyr.fields())
+            geom = QgsGeometry.fromWkt(ogr.CreateGeometryFromJson(json.dumps(feat["geometry"])).ExportToWkt())
+            qf.setGeometry(geom)
+            name = census.prop(props, "DANAME", "CTNAME", "CSDNAME", "CDNAME", "ADANAME", "NAME") or ""
+            qf.setAttributes([g, str(census.prop(props, census.LEVELS[level][4]) or ""), str(name)]
+                             + [v.get(c) for c, _f, _n in fields])
+            out.append(qf)
+        pr.addFeatures(out)
+        lyr.updateExtents()
+        shade = next((f for _c, f, _n in fields if f == "density_km2"), fields[0][1] if fields else None)
+        if shade:
+            self._shade(lyr, shade)
+        if hasattr(lyr, "setAttribution"):
+            lyr.setAttribution(census.ATTRIBUTION)
+        QgsProject.instance().addMapLayer(lyr)
+        return lyr
+
+    @staticmethod
+    def _shade(lyr, field):
+        try:
+            from qgis.core import QgsClassificationJenks, QgsGraduatedSymbolRenderer, QgsStyle
+            r = QgsGraduatedSymbolRenderer(field)
+            r.setClassificationMethod(QgsClassificationJenks())
+            r.updateClasses(lyr, 6)
+            ramp = QgsStyle.defaultStyle().colorRamp("Reds")
+            if ramp:
+                r.updateColorRamp(ramp)
+            lyr.setRenderer(r)
+            lyr.setOpacity(0.75)
+        except Exception:
+            pass  # plain style is fine
+
+    def export_census(self):
+        lyr = self.census_layer
+        if lyr is None or not QgsProject.instance().mapLayer(lyr.id()):
+            self.census_status.setText("Get census data first.")
+            return
+        folder = self.out_dir.filePath() or self.default_out_dir()
+        os.makedirs(folder, exist_ok=True)
+        path, flt = QFileDialog.getSaveFileName(
+            self, "Save census data", os.path.join(folder, export.safe_name(lyr.name()) + ".gpkg"),
+            "GeoPackage (*.gpkg);;CSV table (*.csv);;DXF for AutoCAD (*.dxf)")
+        if not path:
+            return
+        from qgis.core import QgsVectorFileWriter
+        ext = os.path.splitext(path)[1].lower()
+        driver = {".gpkg": "GPKG", ".csv": "CSV", ".dxf": "DXF"}.get(ext, "GPKG")
+        opts = QgsVectorFileWriter.SaveVectorOptions()
+        opts.driverName = driver
+        opts.fileEncoding = "UTF-8"
+        if driver == "DXF":
+            opts.skipAttributeCreation = True  # DXF holds geometry only; values stay in GPKG / CSV
+        if driver != "CSV" and not self.keep_crs.isChecked():
+            opts.ct = QgsCoordinateTransform(lyr.crs(), self.out_crs.crs(), QgsProject.instance())
+        res = QgsVectorFileWriter.writeAsVectorFormatV3(lyr, path, QgsProject.instance().transformContext(), opts)
+        err = res[0] if isinstance(res, tuple) else res
+        ok = getattr(err, "value", err) == 0
+        note = " (boundaries only; values are in the GeoPackage/CSV)" if driver == "DXF" else ""
+        self.census_status.setText(f"Saved {path}{note}" if ok else
+                                   f"Couldn't save: {res[1] if isinstance(res, tuple) else err}")
 
     # ====================================================================== UI: satellites tab
     def _build_satellites_tab(self):
@@ -801,6 +1031,7 @@ class GlobeTrotterDock(QDockWidget):
         km_w = (b[2] - b[0]) * 111.32 * max(0.01, abs(__import__("math").cos(__import__("math").radians((b[1] + b[3]) / 2))))
         km_h = (b[3] - b[1]) * 110.57
         self.area_label.setText(f"{b[1]:.5f}, {b[0]:.5f} → {b[3]:.5f}, {b[2]:.5f}  (≈ {km_w:.1f} × {km_h:.1f} km)")
+        self.census_area.setText("Area (from the Search tab): " + self.area_label.text())
         self.band.reset(POLYGON)
         tr = QgsCoordinateTransform(self.area_crs, self.canvas.mapSettings().destinationCrs(), QgsProject.instance())
         g = QgsGeometry.fromRect(self.area_rect)

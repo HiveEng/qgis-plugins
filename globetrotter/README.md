@@ -56,6 +56,21 @@ Then click the toolbar icon (or Web → GlobeTrotter). Works on QGIS 3.22 to 3.4
 - In the Search tab, select a result and press **Satellite info**; the *Satellite* column shows which one
   took each image.
 
+## Census tab (Statistics Canada, 2021)
+Population, density, dwellings and any other 2021 Census Profile value for the Search tab's area.
+1. Pick a **Geography**: dissemination areas (≈400–700 people, the finest level with full census data),
+   aggregate DAs, census tracts, census subdivisions (municipalities) or census divisions.
+2. Tick the values you want. Population, population change, dwellings, density, land area, average age,
+   household size and median household income are ticked by default; search the list (about 2,600 values)
+   for anything else, e.g. `commute`, `car`, `owner`, `language`.
+3. **Get census data** adds a layer shaded by population density (or the first value), with one field per
+   value (hover a field for its full census name).
+4. **Save as…** GeoPackage (everything), CSV (table) or DXF (boundaries only, for AutoCAD), in the
+   Download section's output CRS.
+
+Data: Statistics Canada boundary service and Census Profile API, Open Government Licence – Canada.
+Suppressed values (small populations) come through as empty.
+
 ## NASA Earthdata login
 NASA downloads (HLS, OPERA, ASTER) need a free account: register at https://urs.earthdata.nasa.gov/users/new.
 Then **Sources → NASA Earthdata login…**, enter it once, and press *Save and test*.

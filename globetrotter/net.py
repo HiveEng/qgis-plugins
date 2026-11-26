@@ -38,6 +38,16 @@ class QgisHttp:
         err = b.get(self._request(url), True, self.feedback)
         return self._finish(b, err, url)
 
+    def get_text(self, url, accept=None):
+        b = QgsBlockingNetworkRequest()
+        r = self._request(url)
+        if accept:
+            r.setRawHeader(b"Accept", accept.encode())
+        err = b.get(r, True, self.feedback)
+        if _enum_int(err) != 0:
+            raise RuntimeError(f"{b.errorMessage() or 'network error'} ({url})")
+        return bytes(b.reply().content()).decode("utf-8", "replace")
+
     def post_json(self, url, body):
         b = QgsBlockingNetworkRequest()
         err = b.post(self._request(url), QByteArray(json.dumps(body).encode("utf-8")), True, self.feedback)
