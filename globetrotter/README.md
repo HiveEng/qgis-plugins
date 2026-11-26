@@ -71,6 +71,21 @@ Population, density, dwellings and any other 2021 Census Profile value for the S
 Data: Statistics Canada boundary service and Census Profile API, Open Government Licence – Canada.
 Suppressed values (small populations) come through as empty.
 
+## Property tab (New Brunswick and Nova Scotia)
+Assessed values, value change and sales for every property in the Search tab's area.
+- **New Brunswick** – every property account (PAN) as a parcel, from GeoNB's Property Assessment Map:
+  assessed value and year, value per m² of parcel, last sale price and date, tax levy and its change.
+- **Nova Scotia** – every assessment account as a point, from PVSC's datazONE: assessed value for each of
+  the last five tax years, the taxable (capped) value, and % change overall and per year.
+  Sale prices aren't published openly in Nova Scotia (PVSC releases bulk sales only on request).
+- Pick what to shade by, press **Get property data**, then **Save … as** GeoPackage, CSV (points keep X/Y)
+  or DXF (geometry only), in the Download section's output CRS.
+- The tab says which province(s) your area is in; areas elsewhere are skipped.
+
+Assessments reflect each province's valuation date and rules (NS caps taxable values for many homes);
+they are not sale prices. Data: Service New Brunswick (Open Government Licence – NB) and PVSC (Open Data &
+Information Government Licence – PVSC & Participating Municipalities).
+
 ## NASA Earthdata login
 NASA downloads (HLS, OPERA, ASTER) need a free account: register at https://urs.earthdata.nasa.gov/users/new.
 Then **Sources → NASA Earthdata login…**, enter it once, and press *Save and test*.

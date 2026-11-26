@@ -27,6 +27,7 @@ jobs:
           /usr/bin/python3 tests/test_export.py
           /usr/bin/python3 tests/test_hive_common.py
           /usr/bin/python3 tests/test_census.py
+          /usr/bin/python3 tests/test_property.py
       - name: Build zips and plugins.xml
         run: python3 scripts/build.py
       - uses: actions/upload-pages-artifact@v3

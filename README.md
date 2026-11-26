@@ -4,7 +4,7 @@ QGIS plugins built and used at Hive Engineering.
 
 | Plugin | What it does |
 | --- | --- |
-| [GlobeTrotter](globetrotter/README.md) | Draw an area, list every free image, aerial photo, elevation and radar dataset that covers it, and download them clipped and georeferenced for QGIS or AutoCAD. Includes an auto-updating source list, satellite fact sheets with live orbits, and Statistics Canada 2021 Census data for the area. |
+| [GlobeTrotter](globetrotter/README.md) | Draw an area, list every free image, aerial photo, elevation and radar dataset that covers it, and download them clipped and georeferenced for QGIS or AutoCAD. Includes an auto-updating source list, satellite fact sheets with live orbits, Statistics Canada 2021 Census data, and NB/NS property assessments and sales for the area. |
 
 ## Install (recommended: automatic updates)
 

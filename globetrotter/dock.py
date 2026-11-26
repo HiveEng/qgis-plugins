@@ -22,6 +22,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from . import census, earthdata, export, satellites, stac
+from . import property as property_data
 from .net import QgisHttp, qt_map
 from .sources import SourceStore
 from .tasks import FuncTask
@@ -51,6 +52,7 @@ STRETCH = _e(QHeaderView, "Stretch", "ResizeMode.Stretch")
 TO_CONTENTS = _e(QHeaderView, "ResizeToContents", "ResizeMode.ResizeToContents")
 # QGIS 3.30+ and 4.x use Qgis.GeometryType; older 3.x only has QgsWkbTypes.
 POLYGON = Qgis.GeometryType.Polygon if hasattr(Qgis, "GeometryType") else QgsWkbTypes.PolygonGeometry
+POINT_GEOM = Qgis.GeometryType.Point if hasattr(Qgis, "GeometryType") else QgsWkbTypes.PointGeometry
 # QGIS 3.36+ and 4.x use Qgis.CrsWktVariant; older 3.x has the enum on the CRS class.
 WKT_GDAL = (Qgis.CrsWktVariant.PreferredGdal if hasattr(Qgis, "CrsWktVariant")
             else QgsCoordinateReferenceSystem.WKT_PREFERRED_GDAL)
@@ -144,6 +146,7 @@ class GlobeTrotterDock(QDockWidget):
         tabs.addTab(self._build_satellites_tab(), "Satellites")
         self.census_tab = self._build_census_tab()
         tabs.addTab(self.census_tab, "Census")
+        tabs.addTab(self._build_property_tab(), "Property")
         tabs.currentChanged.connect(self._census_tab_shown)
         self.orbits = satellites.OrbitCache(self.store.data)
         self.tabs = tabs
@@ -539,13 +542,13 @@ class GlobeTrotterDock(QDockWidget):
         return lyr
 
     @staticmethod
-    def _shade(lyr, field):
+    def _shade(lyr, field, ramp_name="Reds"):
         try:
             from qgis.core import QgsClassificationJenks, QgsGraduatedSymbolRenderer, QgsStyle
             r = QgsGraduatedSymbolRenderer(field)
             r.setClassificationMethod(QgsClassificationJenks())
             r.updateClasses(lyr, 6)
-            ramp = QgsStyle.defaultStyle().colorRamp("Reds")
+            ramp = QgsStyle.defaultStyle().colorRamp(ramp_name)
             if ramp:
                 r.updateColorRamp(ramp)
             lyr.setRenderer(r)
@@ -554,14 +557,17 @@ class GlobeTrotterDock(QDockWidget):
             pass  # plain style is fine
 
     def export_census(self):
-        lyr = self.census_layer
+        self._save_layer(self.census_layer, self.census_status)
+
+    def _save_layer(self, lyr, status):
+        """Save a GlobeTrotter layer as GeoPackage, CSV (table) or DXF (geometry), in the output CRS."""
         if lyr is None or not QgsProject.instance().mapLayer(lyr.id()):
-            self.census_status.setText("Get census data first.")
+            status.setText("Get the data first.")
             return
         folder = self.out_dir.filePath() or self.default_out_dir()
         os.makedirs(folder, exist_ok=True)
-        path, flt = QFileDialog.getSaveFileName(
-            self, "Save census data", os.path.join(folder, export.safe_name(lyr.name()) + ".gpkg"),
+        path, _flt = QFileDialog.getSaveFileName(
+            self, "Save layer", os.path.join(folder, export.safe_name(lyr.name()) + ".gpkg"),
             "GeoPackage (*.gpkg);;CSV table (*.csv);;DXF for AutoCAD (*.dxf)")
         if not path:
             return
@@ -573,14 +579,168 @@ class GlobeTrotterDock(QDockWidget):
         opts.fileEncoding = "UTF-8"
         if driver == "DXF":
             opts.skipAttributeCreation = True  # DXF holds geometry only; values stay in GPKG / CSV
+        if driver == "CSV" and lyr.geometryType() == POINT_GEOM:
+            opts.layerOptions = ["GEOMETRY=AS_XY"]  # keep point coordinates in the table
         if driver != "CSV" and not self.keep_crs.isChecked():
             opts.ct = QgsCoordinateTransform(lyr.crs(), self.out_crs.crs(), QgsProject.instance())
         res = QgsVectorFileWriter.writeAsVectorFormatV3(lyr, path, QgsProject.instance().transformContext(), opts)
         err = res[0] if isinstance(res, tuple) else res
         ok = getattr(err, "value", err) == 0
-        note = " (boundaries only; values are in the GeoPackage/CSV)" if driver == "DXF" else ""
-        self.census_status.setText(f"Saved {path}{note}" if ok else
-                                   f"Couldn't save: {res[1] if isinstance(res, tuple) else err}")
+        note = " (geometry only; values are in the GeoPackage/CSV)" if driver == "DXF" else ""
+        status.setText(f"Saved {path}{note}" if ok else f"Couldn't save: {res[1] if isinstance(res, tuple) else err}")
+
+    # ====================================================================== UI: property tab
+    def _build_property_tab(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        self.prop_area = QLabel("Uses the Area from the Search tab. No area set yet.")
+        self.prop_area.setWordWrap(True)
+        lay.addWidget(self.prop_area)
+        nb = QGroupBox("New Brunswick – every property account (PAN) as a parcel")
+        nbl = QFormLayout(nb)
+        self.prop_nb = QCheckBox("Assessed value, value per m², last sale price and date, tax levy and change")
+        self.prop_nb.setChecked(True)
+        nbl.addRow(self.prop_nb)
+        self.prop_nb_shade = QComboBox()
+        for label, field in (("Assessed value", "assessed_value"), ("Value per m² of parcel", "value_per_m2"),
+                             ("Last sale price", "last_sale_price"), ("Tax levy change %", "tax_change_pct")):
+            self.prop_nb_shade.addItem(label, field)
+        nbl.addRow("Shade by", self.prop_nb_shade)
+        lay.addWidget(nb)
+        ns = QGroupBox("Nova Scotia – every assessment account as a point")
+        nsl = QFormLayout(ns)
+        self.prop_ns = QCheckBox("Assessed value for each of the last five tax years, taxable (capped) value, % change")
+        self.prop_ns.setChecked(True)
+        nsl.addRow(self.prop_ns)
+        self.prop_ns_shade = QComboBox()
+        for label, field in (("Assessed value", "assessed_value"), ("Change %, first to latest year", "change_pct"),
+                             ("Average change per year %", "change_per_year_pct")):
+            self.prop_ns_shade.addItem(label, field)
+        nsl.addRow("Shade by", self.prop_ns_shade)
+        note = QLabel("Sale prices aren't published openly in Nova Scotia (PVSC releases bulk sales on request).")
+        note.setWordWrap(True)
+        note.setStyleSheet("color: gray")
+        nsl.addRow(note)
+        lay.addWidget(ns)
+        self.prop_btn = ProgressButton("Get property data")
+        self.prop_btn.clicked.connect(self.run_property)
+        lay.addWidget(self.prop_btn)
+        self.prop_status = QLabel("")
+        self.prop_status.setWordWrap(True)
+        lay.addWidget(self.prop_status)
+        row = QHBoxLayout()
+        self.prop_save_nb = QPushButton("Save NB layer as…")
+        self.prop_save_ns = QPushButton("Save NS layer as…")
+        for b, key in ((self.prop_save_nb, "NB"), (self.prop_save_ns, "NS")):
+            b.setEnabled(False)
+            b.clicked.connect(lambda _=False, key=key: self._save_layer(self.prop_layers.get(key), self.prop_status))
+            row.addWidget(b)
+        lay.addLayout(row)
+        lay.addStretch(1)
+        src = QLabel("Sources: " + property_data.NB_ATTRIBUTION + "; " + property_data.NS_ATTRIBUTION +
+                     ". Assessments are as of each province's valuation date and are not sale prices.")
+        src.setWordWrap(True)
+        src.setStyleSheet("color: gray")
+        lay.addWidget(src)
+        self.prop_layers = {}
+        return w
+
+    def run_property(self):
+        if self.area_rect is None:
+            self.prop_status.setText("Set an area on the Search tab first.")
+            return
+        bbox = self.bbox_4326()
+        here = property_data.provinces_for(bbox)
+        want = [p for p, on in (("NB", self.prop_nb.isChecked()), ("NS", self.prop_ns.isChecked())) if on and p in here]
+        if not want:
+            self.prop_status.setText("The area isn't in New Brunswick or Nova Scotia (or both boxes are unticked).")
+            return
+        counts = {}
+
+        def work(task):
+            res, errors = {}, {}
+            for i, p in enumerate(want):
+                base = 100 * i / len(want)
+
+                def prog(n, p=p, base=base):
+                    counts[p] = n
+                    task.setProgress(min(base + 100 / len(want) * 0.95, base + 5 + n / 500))
+                try:
+                    fn = property_data.fetch_nb if p == "NB" else property_data.fetch_ns
+                    res[p] = fn(QgisHttp(), bbox, progress=prog, cancelled=task.isCanceled)
+                except Exception as e:
+                    errors[p] = str(e)
+            return res, errors
+
+        def done(ok, result, err):
+            if not ok and not result:
+                self.prop_status.setText("Property download failed (details in Log Messages).")
+                from qgis.core import QgsMessageLog
+                QgsMessageLog.logMessage(err or "cancelled", "GlobeTrotter")
+                return
+            res, errors = result
+            msgs = []
+            if "NB" in res:
+                self.prop_layers["NB"] = self._nb_layer(res["NB"])
+                self.prop_save_nb.setEnabled(True)
+                msgs.append(f"NB: {len(res['NB'])} property accounts")
+            if "NS" in res:
+                self.prop_layers["NS"] = self._ns_layer(res["NS"])
+                self.prop_save_ns.setEnabled(True)
+                msgs.append(f"NS: {len(res['NS'])} assessment accounts")
+            from qgis.core import QgsMessageLog
+            for p, e in errors.items():
+                msgs.append(f"{p} failed (see Log Messages)")
+                QgsMessageLog.logMessage(f"{p} property data: {e}", "GlobeTrotter")
+            self.prop_status.setText(". ".join(msgs) + ("." if msgs else ""))
+
+        self._start("GlobeTrotter: property data", work, done, self.prop_btn,
+                    lambda p: f"Getting property data… {sum(counts.values())} records")
+
+    def _make_layer(self, geom_type, name, fields, attribution):
+        lyr = QgsVectorLayer(f"{geom_type}?crs=EPSG:4326", name, "memory")
+        pr = lyr.dataProvider()
+        pr.addAttributes([_field(f, t) for f, t, _alias in fields])
+        lyr.updateFields()
+        for i, (_f, _t, alias) in enumerate(fields):
+            lyr.setFieldAlias(i, alias)
+        if hasattr(lyr, "setAttribution"):
+            lyr.setAttribution(attribution)
+        return lyr, pr
+
+    def _nb_layer(self, parcels):
+        lyr, pr = self._make_layer("MultiPolygon", "Property – NB assessment parcels", property_data.NB_FIELDS,
+                                   property_data.NB_ATTRIBUTION)
+        feats = []
+        for p in parcels:
+            if not p.get("geometry"):
+                continue
+            f = QgsFeature(lyr.fields())
+            f.setGeometry(QgsGeometry.fromWkt(ogr.CreateGeometryFromJson(json.dumps(p["geometry"])).ExportToWkt()))
+            f.setAttributes([p["values"].get(k) for k, _t, _a in property_data.NB_FIELDS])
+            feats.append(f)
+        pr.addFeatures(feats)
+        lyr.updateExtents()
+        self._shade(lyr, self.prop_nb_shade.currentData(), "Blues" if "change" not in self.prop_nb_shade.currentData() else "RdYlGn")
+        QgsProject.instance().addMapLayer(lyr)
+        return lyr
+
+    def _ns_layer(self, records):
+        years = property_data.ns_year_columns(records)
+        fields = property_data.NS_FIELDS + [(f"value_{y}", float, f"Assessed value {y} ($)") for y in years]
+        lyr, pr = self._make_layer("Point", "Property – NS assessment history", fields, property_data.NS_ATTRIBUTION)
+        feats = []
+        for r in records:
+            f = QgsFeature(lyr.fields())
+            f.setGeometry(QgsGeometry.fromWkt(f"POINT({r['lon']} {r['lat']})"))
+            f.setAttributes([r.get(k) for k, _t, _a in property_data.NS_FIELDS] + [r["years"].get(y) for y in years])
+            feats.append(f)
+        pr.addFeatures(feats)
+        lyr.updateExtents()
+        shade = self.prop_ns_shade.currentData()
+        self._shade(lyr, shade, "RdYlGn" if "change" in shade else "Blues")
+        QgsProject.instance().addMapLayer(lyr)
+        return lyr
 
     # ====================================================================== UI: satellites tab
     def _build_satellites_tab(self):
@@ -1038,6 +1198,9 @@ class GlobeTrotterDock(QDockWidget):
         km_h = (b[3] - b[1]) * 110.57
         self.area_label.setText(f"{b[1]:.5f}, {b[0]:.5f} → {b[3]:.5f}, {b[2]:.5f}  (≈ {km_w:.1f} × {km_h:.1f} km)")
         self.census_area.setText("Area (from the Search tab): " + self.area_label.text())
+        here = property_data.provinces_for(b)
+        self.prop_area.setText("Area (from the Search tab): " + self.area_label.text() +
+                               (f" — in {' and '.join(here)}" if here else " — outside NB and NS"))
         self.band.reset(POLYGON)
         tr = QgsCoordinateTransform(self.area_crs, self.canvas.mapSettings().destinationCrs(), QgsProject.instance())
         g = QgsGeometry.fromRect(self.area_rect)
