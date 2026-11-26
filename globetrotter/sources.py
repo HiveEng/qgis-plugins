@@ -1,0 +1,97 @@
+"""The source list: catalogs the user searches, plus a cached copy of every collection in them.
+Saved as JSON so the Sources tab opens instantly and refreshes in the background."""
+import copy
+import json
+import os
+import time
+
+from .stac import DEFAULT_CATALOGS, discover_catalogs, list_collections
+
+
+class SourceStore:
+    def __init__(self, path):
+        self.path = path
+        self.data = {"catalogs": copy.deepcopy(DEFAULT_CATALOGS), "collections": {}, "refreshed": {},
+                     "discovered": [], "discovered_at": 0, "refresh_days": 7}
+        self.load()
+
+    # ---------------------------------------------------------------- persistence
+    def load(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                saved = json.load(f)
+            self.data.update(saved)
+            # Make sure built-in catalogs are always present (and pick up updated notes).
+            by_url = {c["url"]: c for c in self.data["catalogs"]}
+            for d in DEFAULT_CATALOGS:
+                if d["url"] in by_url:
+                    by_url[d["url"]].update(copy.deepcopy(d))  # pick up new names, notes, auth
+                else:
+                    self.data["catalogs"].append(copy.deepcopy(d))
+        except (OSError, ValueError):
+            pass
+
+    def save(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.data, f, indent=1)
+        os.replace(tmp, self.path)
+
+    # ---------------------------------------------------------------- catalogs
+    @property
+    def catalogs(self):
+        return self.data["catalogs"]
+
+    def catalog(self, url):
+        return next((c for c in self.catalogs if c["url"] == url), None)
+
+    def add_catalog(self, name, url, note=""):
+        url = url.rstrip("/")
+        if not self.catalog(url):
+            self.catalogs.append({"name": name or url, "url": url, "note": note, "user": True})
+            self.save()
+
+    def remove_catalog(self, url):
+        self.data["catalogs"] = [c for c in self.catalogs if c["url"] != url]
+        self.data["collections"].pop(url, None)
+        self.data["refreshed"].pop(url, None)
+        self.save()
+
+    def collections(self, url):
+        return self.data["collections"].get(url, [])
+
+    # ---------------------------------------------------------------- refresh
+    def stale(self, url=None, now=None):
+        now = now or time.time()
+        limit = float(self.data.get("refresh_days", 7)) * 86400
+        urls = [url] if url else [c["url"] for c in self.catalogs]
+        return [u for u in urls if now - self.data["refreshed"].get(u, 0) > limit]
+
+    def refresh(self, http, urls=None, progress=None, cancelled=None):
+        """Fetch collections for the given catalogs. Returns {url: error} for failures.
+        Also records which collections are new since last time."""
+        urls = urls or [c["url"] for c in self.catalogs]
+        errors = {}
+        for i, u in enumerate(urls):
+            if cancelled and cancelled():
+                break
+            if progress:
+                progress(i, len(urls), u)
+            try:
+                old = {c["id"] for c in self.collections(u)}
+                cols = list_collections(http, u)
+                for c in cols:
+                    c["new"] = bool(old) and c["id"] not in old
+                self.data["collections"][u] = cols
+                self.data["refreshed"][u] = time.time()
+            except Exception as e:
+                errors[u] = str(e)
+        self.save()
+        return errors
+
+    def refresh_discovered(self, http):
+        self.data["discovered"] = discover_catalogs(http)
+        self.data["discovered_at"] = time.time()
+        self.save()
+        return self.data["discovered"]

@@ -1,0 +1,17 @@
+[general]
+name=GlobeTrotter
+qgisMinimumVersion=3.22
+description=Draw an area, list every image and dataset available for it, and download them clipped and georeferenced.
+about=Searches STAC catalogs (Microsoft Planetary Computer, Element 84 Earth Search, NRCan Datacube and EODMS, NASA Earthdata, or any STAC API you add) for imagery, aerial photos, elevation and land cover inside an area you draw. Results can be streamed straight into QGIS or downloaded clipped and reprojected as GeoTIFF, plus JPEG + world file + AutoCAD script for CAD. The Sources tab keeps a searchable list of every catalog and collection, refreshed automatically, and the Satellites tab gives each satellite's fact sheet and live orbit. No extra Python packages needed.
+version=1.2.0
+author=Hive Engineering
+email=
+homepage=https://github.com/HiveEng/qgis-plugins
+repository=https://github.com/HiveEng/qgis-plugins
+tracker=https://github.com/HiveEng/qgis-plugins/issues
+category=Web
+tags=stac,imagery,satellite,aerial,orthophoto,download,sentinel,landsat,naip,dem,lidar,autocad
+icon=icon.svg
+experimental=False
+deprecated=False
+hasProcessingProvider=no

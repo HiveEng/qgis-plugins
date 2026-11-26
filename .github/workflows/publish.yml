@@ -1,0 +1,43 @@
+# Tests and builds the plugins on every push. On main, publishes the zips and plugins.xml to GitHub Pages,
+# so QGIS installs with this repo added as a plugin repository get updates automatically.
+name: Build and publish plugins
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GDAL for tests
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq python3-gdal python3-numpy
+      - name: Unit tests (no QGIS needed)
+        run: |
+          /usr/bin/python3 tests/test_logic.py
+          /usr/bin/python3 tests/test_sats.py
+          /usr/bin/python3 tests/test_export.py
+      - name: Build zips and plugins.xml
+        run: python3 scripts/build.py
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
