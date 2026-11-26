@@ -6,7 +6,7 @@ reprojected and georeferenced for QGIS or AutoCAD.
 ## Install
 Add the Hive plugin repository in QGIS (see the [repository README](../README.md)), or
 QGIS → Plugins → Manage and Install Plugins → **Install from ZIP**.
-Then click the toolbar icon (or Web → GlobeTrotter). Needs QGIS 3.22 or newer; no extra Python packages.
+Then click the toolbar icon (or Web → GlobeTrotter). Works on QGIS 3.22 to 3.44 LTR and QGIS 4.x; no extra Python packages.
 
 ## Search tab
 1. **Catalog** – pick a source (Planetary Computer, Earth Search, NRCan Datacube, or one you added).

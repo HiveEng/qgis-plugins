@@ -6,12 +6,12 @@ import time
 
 from osgeo import ogr
 from qgis.core import (
-    QgsApplication, QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsFeature, QgsField,
+    Qgis, QgsApplication, QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsFeature, QgsField,
     QgsFillSymbol, QgsGeometry, QgsProject, QgsRasterLayer, QgsRectangle, QgsSettings, QgsVectorLayer,
     QgsWkbTypes,
 )
 from qgis.gui import QgsFileWidget, QgsMapToolExtent, QgsProjectionSelectionWidget, QgsRubberBand
-from qgis.PyQt.QtCore import QDate, Qt, QVariant
+from qgis.PyQt.QtCore import QDate, Qt
 from qgis.PyQt.QtGui import QColor, QFont
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QDockWidget,
@@ -48,11 +48,24 @@ SELECT_ROWS = _e(QAbstractItemView, "SelectRows", "SelectionBehavior.SelectRows"
 NO_EDIT = _e(QAbstractItemView, "NoEditTriggers", "EditTrigger.NoEditTriggers")
 STRETCH = _e(QHeaderView, "Stretch", "ResizeMode.Stretch")
 TO_CONTENTS = _e(QHeaderView, "ResizeToContents", "ResizeMode.ResizeToContents")
-POLYGON = _e(QgsWkbTypes, "PolygonGeometry", "GeometryType.PolygonGeometry")
-WKT_GDAL = _e(QgsCoordinateReferenceSystem, "WKT_PREFERRED_GDAL", "WktVariant.WKT_PREFERRED_GDAL")
+# QGIS 3.30+ and 4.x use Qgis.GeometryType; older 3.x only has QgsWkbTypes.
+POLYGON = Qgis.GeometryType.Polygon if hasattr(Qgis, "GeometryType") else QgsWkbTypes.PolygonGeometry
+# QGIS 3.36+ and 4.x use Qgis.CrsWktVariant; older 3.x has the enum on the CRS class.
+WKT_GDAL = (Qgis.CrsWktVariant.PreferredGdal if hasattr(Qgis, "CrsWktVariant")
+            else QgsCoordinateReferenceSystem.WKT_PREFERRED_GDAL)
 DIR_MODE = _e(QgsFileWidget, "GetDirectory", "StorageMode.GetDirectory")
 WGS84 = QgsCoordinateReferenceSystem("EPSG:4326")
 SETTINGS = "globetrotter/"
+
+
+def _field(name, kind):
+    """QgsField that works on QGIS 3.22+ (QVariant types) and QGIS 3.38+/4.x (QMetaType types)."""
+    if Qgis.QGIS_VERSION_INT >= 33800:
+        from qgis.PyQt.QtCore import QMetaType
+        t = QMetaType.Type
+        return QgsField(name, t.QString if kind is str else t.Double)
+    from qgis.PyQt.QtCore import QVariant
+    return QgsField(name, QVariant.String if kind is str else QVariant.Double)
 
 
 def _num_item(value, fmt="{:.1f}"):
@@ -866,9 +879,8 @@ class GlobeTrotterDock(QDockWidget):
             return
         lyr = QgsVectorLayer("Polygon?crs=EPSG:4326", "STAC footprints", "memory")
         pr = lyr.dataProvider()
-        pr.addAttributes([QgsField("item", QVariant.String), QgsField("collection", QVariant.String),
-                          QgsField("datetime", QVariant.String), QgsField("cloud", QVariant.Double),
-                          QgsField("gsd", QVariant.Double)])
+        pr.addAttributes([_field("item", str), _field("collection", str), _field("datetime", str),
+                          _field("cloud", float), _field("gsd", float)])
         lyr.updateFields()
         feats = []
         for item in self.items:
