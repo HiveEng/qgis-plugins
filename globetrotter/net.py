@@ -9,6 +9,19 @@ from qgis.PyQt.QtNetwork import QNetworkRequest
 USER_AGENT = b"QGIS-GlobeTrotter/1.0"
 
 
+def decode_text(data):
+    """Text from a response that may be zipped, UTF-16 or carry a byte-order mark."""
+    if data[:4] == b"PK\x03\x04":  # a zip holding the CSV
+        import io
+        import zipfile
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            name = next((n for n in z.namelist() if n.lower().endswith((".csv", ".json", ".xml"))), z.namelist()[0])
+            data = z.read(name)
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16")
+    return data.decode("utf-8-sig", "replace")
+
+
 def _enum_int(v):
     return getattr(v, "value", v)
 
@@ -46,7 +59,7 @@ class QgisHttp:
         err = b.get(r, True, self.feedback)
         if _enum_int(err) != 0:
             raise RuntimeError(f"{b.errorMessage() or 'network error'} ({url})")
-        return bytes(b.reply().content()).decode("utf-8", "replace")
+        return decode_text(bytes(b.reply().content()))
 
     def post_json(self, url, body):
         b = QgsBlockingNetworkRequest()

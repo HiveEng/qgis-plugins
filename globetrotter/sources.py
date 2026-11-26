@@ -66,7 +66,7 @@ class SourceStore:
         now = now or time.time()
         limit = float(self.data.get("refresh_days", 7)) * 86400
         urls = [url] if url else [c["url"] for c in self.catalogs]
-        return [u for u in urls if now - self.data["refreshed"].get(u, 0) > limit]
+        return [u for u in urls if now - self.data["refreshed"].get(u, 0) > limit and not self.recently_failed(u, now=now)]
 
     def refresh(self, http, urls=None, progress=None, cancelled=None):
         """Fetch collections for the given catalogs. Returns {url: error} for failures.
@@ -87,8 +87,13 @@ class SourceStore:
                 self.data["refreshed"][u] = time.time()
             except Exception as e:
                 errors[u] = str(e)
+                self.data.setdefault("failed", {})[u] = time.time()
         self.save()
         return errors
+
+    def recently_failed(self, url, within=3600, now=None):
+        """True if this catalog's collection list failed to load in the last hour (don't hammer it)."""
+        return (now or time.time()) - self.data.get("failed", {}).get(url, 0) < within
 
     def refresh_discovered(self, http):
         self.data["discovered"] = discover_catalogs(http)

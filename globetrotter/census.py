@@ -41,7 +41,7 @@ DEFAULT_FIELDS = [
     ("hh_inc_med", "Median total income of household in 2020"),
 ]
 
-BATCH = 40  # geographies per API request (keeps URLs well under common length limits)
+BATCH = 20  # geographies per API request; fetch_values splits further if the API objects
 
 
 # ----------------------------------------------------------------------------- boundaries
@@ -164,19 +164,62 @@ def field_name(name, taken):
 
 # ----------------------------------------------------------------------------- values
 
-def fetch_values(http, dguids, codes, level="DA", progress=None, cancelled=None):
-    """{dguid: {code: float|None}} for total gender (1) and counts/values statistic (1)."""
+def fetch_values(http, dguids, codes, level="DA", progress=None, cancelled=None, log=None):
+    """{dguid: {code: float|None}} for total gender (1) and counts/values statistic (1).
+
+    The live API answered HTTP 500 to a request combining many areas with many values, so there are four
+    request styles, tried in order on the first batch; whichever works is then used for the rest:
+      both      – all areas in the batch + all listed values in one request
+      per_value – all areas in the batch, one value per request
+      per_area  – one area per request, all listed values
+      wildcard  – one area per request, every value (documented form), filtered here
+    Areas that fail in every style are left empty and reported via log()."""
     flow = LEVELS[level][2]
     out = {g: {} for g in dguids}
+    want = set(codes)
+    modes = ["both", "per_value", "per_area", "wildcard"]
+    good = {"mode": None}
+
+    def get(geos, chars):
+        key = f"A5.{'+'.join(geos)}.1.{'+'.join(chars)}.1"
+        text = http.get_text(f"{SDMX}/data/STC_CP,{flow}/{key}?format=csv", "text/csv")
+        for g, code, val in parse_csv(text, set(geos), want):
+            if code in want:
+                out.setdefault(g, {})[code] = val
+
+    def run(mode, geos):
+        """True if every request of this style succeeded for these areas."""
+        try:
+            if mode == "both":
+                get(geos, codes)
+            elif mode == "per_value":
+                for c in codes:
+                    get(geos, [c])
+            elif mode == "per_area":
+                for g in geos:
+                    get([g], codes)
+            else:
+                for g in geos:
+                    get([g], [])
+            return True
+        except Exception as e:
+            run.last_err = e
+            return False
+
+    run.last_err = None
     batches = [dguids[i:i + BATCH] for i in range(0, len(dguids), BATCH)]
-    char_key = "+".join(codes)
     for n, batch in enumerate(batches):
         if cancelled and cancelled():
             break
-        key = f"A5.{'+'.join(batch)}.1.{char_key}.1"
-        text = http.get_text(f"{SDMX}/data/STC_CP,{flow}/{key}?format=csv", "text/csv")
-        for g, code, val in parse_csv(text, set(batch), set(codes)):
-            out.setdefault(g, {})[code] = val
+        order = ([good["mode"]] + [m for m in modes if m != good["mode"]]) if good["mode"] else modes
+        for mode in order:
+            if run(mode, batch):
+                good["mode"] = good["mode"] or mode
+                break
+        else:  # no style worked for the whole batch: rescue area by area
+            for g in batch:
+                if not any(run(m, [g]) for m in ("per_area", "wildcard", "per_value")) and log:
+                    log(f"{g}: no census values ({run.last_err})")
         if progress:
             progress(n + 1, len(batches))
     return out

@@ -21,7 +21,7 @@ assert vals[g[0]] == {"1": 512.0, "6": 640.0, "2611": 300.0}, vals[g[0]]
 assert vals["2021S051212090099"] if "2021S051212090099" in vals else True
 suppressed = [k for k, v in vals.items() if v and all(x is None for x in v.values())]
 data_calls = [c for c in h.calls if "/data/" in c]
-assert len(data_calls) == 3, len(data_calls)                                      # 95 DAs in batches of 40
+assert len(data_calls) == 5, len(data_calls)                                      # 95 DAs in batches of 20
 # a hole (counter-clockwise ring) stays with its outer ring
 outer = [[0, 0], [0, 10], [10, 10], [10, 0], [0, 0]]; hole = [[2, 2], [8, 2], [8, 8], [2, 8], [2, 2]]
 f = census.esri_to_feature({"attributes": {}, "geometry": {"rings": [outer, hole]}})
@@ -30,3 +30,25 @@ f2 = census.esri_to_feature({"attributes": {}, "geometry": {"rings": [outer, [[2
 assert f2["geometry"]["type"] == "MultiPolygon"
 assert census.field_name("Population density per square kilometre", set()) == "population_density_per_square_kilometre"
 print("census OK | suppressed values handled:", len(suppressed) >= 0)
+
+# The live API returned HTTP 500 for many-areas + many-values requests: back off and still fill everything
+h = CensusHttp(n=12, strict=True)
+geos = [f"2021S05121209{i:04d}" for i in range(12)]
+notes = []
+vals = census.fetch_values(h, geos, ["1", "6", "7"], log=notes.append)
+assert vals[geos[0]] == {"1": 512.0, "6": 640.0, "7": 0.8}, vals[geos[0]]
+assert vals[geos[5]] == {"1": 512.0, "6": 640.0, "7": 0.8}, vals[geos[5]]     # filled via the wildcard
+assert vals[geos[7]] == {}, vals[geos[7]]                                         # nothing worked: empty
+assert len(notes) == 1 and geos[7] in notes[0], notes
+print("census back-off OK:", len([c for c in h.calls if "/data/" in c]), "requests for 12 areas")
+
+# decoding: BOM, UTF-16, zipped CSV
+import io, zipfile, importlib.util
+spec = importlib.util.spec_from_file_location("netmod", ROOT + "/globetrotter/net.py")
+src = open(ROOT + "/globetrotter/net.py").read()
+ns = {}; exec(src.split("def _enum_int")[0].split("from qgis.core")[0] + src[src.index("def decode_text"):src.index("def _enum_int")], ns)
+dec = ns["decode_text"]
+assert dec("﻿a,b".encode("utf-8")) == "a,b"
+assert dec("a,b".encode("utf-16")) == "a,b"
+buf = io.BytesIO(); zipfile.ZipFile(buf, "w").writestr("data.csv", "x,y\n1,2"); assert dec(buf.getvalue()) == "x,y\n1,2"
+print("decode OK")

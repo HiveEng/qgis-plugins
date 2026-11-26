@@ -159,11 +159,28 @@ def search(http, base_url, collection_ids, bbox, datetime_range=None, max_items=
 
 # ----------------------------------------------------------------------------- items & assets
 
+# AWS "requester pays" buckets: free to list, but downloading bills an AWS account, so GDAL can't read them
+# anonymously. Earth Search's Landsat and NAIP point here; Planetary Computer has free copies of both.
+REQUESTER_PAYS = ("usgs-landsat", "naip-analytic", "naip-source", "naip-visualization",
+                  "sentinel-s2-l1c", "sentinel-s2-l2a", "sentinel-s1-l1c")
+NOT_FREE = "(requester pays – use Planetary Computer's copy)"
+
+
+def requester_pays(href):
+    h = (href or "").lower()
+    for b in REQUESTER_PAYS:
+        if h.startswith(f"s3://{b}/") or f"//{b}.s3." in h or f"s3.amazonaws.com/{b}/" in h:
+            return True
+    return False
+
+
 def is_raster_asset(key, a):
     t = (a.get("type") or "").lower()
     href = (a.get("href") or "").lower().split("?")[0]
     roles = a.get("roles") or []
     if "thumbnail" in roles or "overview" in roles or key in ("thumbnail", "preview", "rendered_preview"):
+        return False
+    if requester_pays(a.get("href")):
         return False
     return "tiff" in t or href.endswith((".tif", ".tiff", ".vrt", ".jp2"))
 
@@ -182,6 +199,13 @@ def raster_assets(item):
     if rgb_keys(item) and not any(k in ("visual", "image") for k in keys):
         keys.insert(0, RGB_PSEUDO)
     return keys
+
+
+def no_asset_reason(item):
+    """Why an item has no usable raster file, for the Asset column."""
+    if any(requester_pays(a.get("href")) for a in (item.get("assets") or {}).values()):
+        return NOT_FREE
+    return "(no raster asset)"
 
 
 def rgb_keys(item):

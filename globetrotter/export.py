@@ -32,9 +32,12 @@ def safe_name(s):
 
 def build_rgb_vrt(hrefs, path):
     """Stack three single-band rasters (red, green, blue) into one VRT."""
-    ds = gdal.BuildVRT(path, [vsi(h) for h in hrefs], separate=True)
+    try:
+        ds = gdal.BuildVRT(path, [vsi(h) for h in hrefs], separate=True)
+    except RuntimeError as e:
+        raise RuntimeError(f"Could not open the red/green/blue files: {e}")
     if ds is None:
-        raise RuntimeError("Could not build RGB composite")
+        raise RuntimeError("Could not build RGB composite: " + (gdal.GetLastErrorMsg() or "files not readable"))
     ds = None
     return path
 

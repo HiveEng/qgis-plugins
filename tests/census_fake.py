@@ -45,8 +45,8 @@ def csv_for(url):
 
 
 class CensusHttp:
-    def __init__(self, n=3):
-        self.n, self.calls = n, []
+    def __init__(self, n=3, strict=False):
+        self.n, self.calls, self.strict = n, [], strict
 
     def get_json(self, url):
         self.calls.append(url)
@@ -66,5 +66,15 @@ class CensusHttp:
         if "/dataflow/" in url:
             return STRUCTURE
         if "/data/" in url:
+            key = url.split("/data/")[1].split("?")[0].split("/", 1)[1]
+            _f, geos, _g, chars, _s = key.split(".")
+            if self.strict and "+" in geos and "+" in chars:
+                raise RuntimeError("server replied: Internal Server Error")   # what the live API did
+            if self.strict and any(g.endswith("0005") for g in geos.split("+")) and chars:
+                raise RuntimeError("server replied: Internal Server Error")   # only the wildcard works here
+            if self.strict and any(g.endswith("0007") for g in geos.split("+")):
+                raise RuntimeError("server replied: Internal Server Error")   # nothing works
+            if chars == "":  # wildcard: every characteristic
+                url = url.replace(f".{geos}.1..1", f".{geos}.1.{'+'.join(VALUES)}.1")
             return csv_for(url)
         raise RuntimeError("unexpected " + url)

@@ -472,9 +472,11 @@ class GlobeTrotterDock(QDockWidget):
             feats = census.fetch_boundaries(http, layer_id, bbox)
             task.setProgress(25)
             dguids = sorted({g for g in (census.dguid_for(f["properties"], level) for f in feats) if g})
+            notes = []
             values = census.fetch_values(http, dguids, codes, level, cancelled=task.isCanceled,
-                                         progress=lambda i, n: task.setProgress(25 + 75 * i / max(n, 1)))
-            return feats, values
+                                         progress=lambda i, n: task.setProgress(25 + 75 * i / max(n, 1)),
+                                         log=notes.append)
+            return feats, values, notes
 
         def done(ok, result, err):
             if not ok:
@@ -482,7 +484,11 @@ class GlobeTrotterDock(QDockWidget):
                 from qgis.core import QgsMessageLog
                 QgsMessageLog.logMessage(err or "cancelled", "GlobeTrotter")
                 return
-            feats, values = result
+            feats, values, notes = result
+            if notes:
+                from qgis.core import QgsMessageLog
+                for m in notes:
+                    QgsMessageLog.logMessage(m, "GlobeTrotter")
             self.census_layer = self._census_layer(level, feats, values, ticked)
             got = sum(1 for v in values.values() if any(x is not None for x in v.values()))
             self.census_status.setText(f"{len(feats)} {census.LEVELS[level][1]}s in the area, census values for {got}. "
@@ -1059,7 +1065,8 @@ class GlobeTrotterDock(QDockWidget):
         max_cloud = None if self.max_cloud.value() >= 100 else self.max_cloud.value()
         max_items = self.max_items.value()
         unknown = [c["url"] for c in self.store.catalogs
-                   if self.store.is_included(c["url"]) and not self.store.collections(c["url"])]
+                   if self.store.is_included(c["url"]) and not self.store.collections(c["url"])
+                   and not self.store.recently_failed(c["url"])]
         self.set_status("")
         self.table.setRowCount(0)
 
@@ -1149,7 +1156,7 @@ class GlobeTrotterDock(QDockWidget):
             self.table.setItem(r, C_CLOUD, _num_item(row["cloud"]))
             self.table.setItem(r, C_GSD, _num_item(row["gsd"], "{:g}"))
             combo = QComboBox()
-            combo.addItems(assets or ["(no raster asset)"])
+            combo.addItems(assets or [stac.no_asset_reason(item)])
             self.table.setCellWidget(r, C_ASSET, combo)
             it = QTableWidgetItem(row["id"])
             it.setToolTip(json.dumps(item.get("properties", {}), indent=1)[:2000])
@@ -1169,7 +1176,7 @@ class GlobeTrotterDock(QDockWidget):
         for r in rows:
             url, item = self.rows[self.table.item(r, C_CHK).data(USER)]
             key = self.table.cellWidget(r, C_ASSET).currentText()
-            if key != "(no raster asset)":
+            if not key.startswith("("):
                 out.append((url, item, key))
         return out
 
