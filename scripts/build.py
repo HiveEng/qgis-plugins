@@ -46,6 +46,11 @@ def main():
     owner, name = repo.split("/")
     ap.add_argument("--base-url", default=f"https://{owner.lower()}.github.io/{name}")
     args = ap.parse_args()
+    import sync_shared
+    bad = sync_shared.drift()
+    if bad:
+        raise SystemExit("Shared files out of date in: " + ", ".join(f"{d}/{f}" for d, f in bad)
+                         + ". Run: python scripts/sync_shared.py")
     os.makedirs(DIST, exist_ok=True)
     today = datetime.date.today().isoformat()
     entries = []

@@ -7,6 +7,8 @@ try:  # Qt6 / QGIS 4 moved QAction to QtGui
 except ImportError:
     from qgis.PyQt.QtWidgets import QAction
 
+from . import hive_common
+
 RIGHT = getattr(Qt, "RightDockWidgetArea", None) or Qt.DockWidgetArea.RightDockWidgetArea
 
 
@@ -18,11 +20,20 @@ class GlobeTrotterPlugin:
 
     def initGui(self):
         icon = QIcon(os.path.join(os.path.dirname(__file__), "icon.svg"))
-        self.action = QAction(icon, "GlobeTrotter: search && download imagery", self.iface.mainWindow())
+        self.action = QAction(icon, "GlobeTrotter", self.iface.mainWindow())
+        self.action.setToolTip("GlobeTrotter: search and download imagery, elevation and radar for an area")
         self.action.setCheckable(True)
         self.action.toggled.connect(self.toggle)
-        self.iface.addToolBarIcon(self.action)
-        self.iface.addPluginToWebMenu("&GlobeTrotter", self.action)
+        hive_common.add_to_hive(self.iface, self.action)
+        self.updates = hive_common.UpdateChecker(self.iface, "globetrotter", self._installed_version())
+        self.updates.start()
+
+    @staticmethod
+    def _installed_version():
+        import configparser
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read(os.path.join(os.path.dirname(__file__), "metadata.txt"), encoding="utf-8")
+        return cp.get("general", "version", fallback="0")
 
     def toggle(self, on):
         if on and self.dock is None:
@@ -39,5 +50,4 @@ class GlobeTrotterPlugin:
             self.iface.removeDockWidget(self.dock)
             self.dock.deleteLater()
             self.dock = None
-        self.iface.removePluginWebMenu("&GlobeTrotter", self.action)
-        self.iface.removeToolBarIcon(self.action)
+        hive_common.remove_from_hive(self.iface, self.action)
