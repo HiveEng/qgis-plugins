@@ -124,14 +124,36 @@ class SourceStore:
         if save:
             self.save()
 
-    def search_jobs(self, bbox, date_from=None, date_to=None):
-        """[(catalog_url, collection_id)] for every included collection that could cover the area/dates."""
+    def search_jobs(self, bbox, date_from=None, date_to=None, categories=None):
+        """[(catalog_url, collection_id)] for every included collection that could cover the area/dates,
+        optionally only those in the given categories."""
+        from .categories import collection_category
         from .stac import collection_relevant
         jobs = []
         for cat in self.catalogs:
             if not self.is_included(cat["url"]):
                 continue
             for c in self.collections(cat["url"]):
+                if categories is not None and collection_category(c) not in categories:
+                    continue
                 if self.is_included(cat["url"], c["id"]) and collection_relevant(c, bbox, date_from, date_to):
                     jobs.append((cat["url"], c["id"]))
         return jobs
+
+    def collection(self, url, cid):
+        return next((c for c in self.collections(url) if c["id"] == cid), None)
+
+    # ---------------------------------------------------------------- non-STAC sources
+    def special_included(self, key):
+        return key not in self.data.setdefault("special_off", [])
+
+    def set_special_included(self, key, on):
+        off = self.data.setdefault("special_off", [])
+        if on and key in off:
+            off.remove(key)
+        elif not on and key not in off:
+            off.append(key)
+        self.save()
+
+    def special_settings(self, key):
+        return self.data.setdefault("special", {}).setdefault(key, {})

@@ -5,7 +5,7 @@ qgisMaximumVersion=4.99
 supportsQt6=True
 description=Draw an area, list every image and dataset available for it, and download them clipped and georeferenced.
 about=Searches STAC catalogs (Microsoft Planetary Computer, Element 84 Earth Search, NRCan Datacube and EODMS, NASA Earthdata, or any STAC API you add) for imagery, aerial photos, elevation and land cover inside an area you draw. Results can be streamed straight into QGIS or downloaded clipped and reprojected as GeoTIFF, plus JPEG + world file + AutoCAD script for CAD. The Sources tab keeps a searchable list of every catalog and collection, refreshed automatically, and the Satellites tab gives each satellite's fact sheet and live orbit. No extra Python packages needed.
-version=1.7.0
+version=2.0.0
 author=Hive Engineering
 email=
 homepage=https://github.com/HiveEng/qgis-plugins
@@ -17,7 +17,8 @@ icon=icon.svg
 experimental=False
 deprecated=False
 hasProcessingProvider=no
-changelog=1.7.0 Property tab: NB parcels with assessed value, last sale and tax change (GeoNB); NS five-year assessed value history and % change (PVSC datazONE).
+changelog=2.0.0 Redesigned Search tab: categories, one Search for everything, results grouped category → collection → scene with Show more, filters and right-click menu, collapsible Download. Census and property moved into Sources with their settings. New source: StatCan median assessed value by municipality.
+    1.7.0 Property tab: NB parcels with assessed value, last sale and tax change (GeoNB); NS five-year assessed value history and % change (PVSC datazONE).
     1.6.1 Census: works around the StatCan API's errors on combined requests; Landsat/NAIP files in AWS requester-pays buckets are flagged instead of failing; a catalog that's down is retried after an hour, not on every search.
     1.6.0 Census tab: Statistics Canada 2021 Census values (population, density, dwellings…) for the area, as a shaded layer; save as GeoPackage, CSV or DXF.
     1.5.0 Searches every ticked source at once; results filtered by catalog; Type column; progress shown on the Search and Download buttons; output folder defaults to <project>/GlobeTrotter.

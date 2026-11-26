@@ -51,6 +51,13 @@ class QgisHttp:
         err = b.get(self._request(url), True, self.feedback)
         return self._finish(b, err, url)
 
+    def get_bytes(self, url):
+        b = QgsBlockingNetworkRequest()
+        err = b.get(self._request(url), True, self.feedback)
+        if _enum_int(err) != 0:
+            raise RuntimeError(f"{b.errorMessage() or 'network error'} ({url})")
+        return bytes(b.reply().content())
+
     def get_text(self, url, accept=None):
         b = QgsBlockingNetworkRequest()
         r = self._request(url)

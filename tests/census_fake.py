@@ -52,6 +52,13 @@ class CensusHttp:
         self.calls.append(url)
         if url.endswith("MapServer?f=json"):
             return SERVICE_INFO
+        if "/7/query?" in url:  # CSD layer, for the CHSP join
+            ring = [[-63.7, 44.5], [-63.7, 44.8], [-63.4, 44.8], [-63.4, 44.5], [-63.7, 44.5]]
+            feats = [{"attributes": {"CSDUID": uid, "CSDNAME": name, "DGUID": "2021A0005" + uid},
+                      "geometry": {"rings": [ring]}} for uid, name in (("1209034", "Halifax"), ("1209999", "Nowhere"))]
+            return {"features": feats, "exceededTransferLimit": False}
+        if "getFullTableDownloadCSV" in url:
+            return {"status": "SUCCESS", "object": "https://www150.statcan.gc.ca/n1/tbl/csv/46100089-eng.zip"}
         if "/12/query?" in url:
             import urllib.parse
             q = dict(urllib.parse.parse_qsl(url.split("?", 1)[1]))
@@ -78,3 +85,22 @@ class CensusHttp:
                 url = url.replace(f".{geos}.1..1", f".{geos}.1.{'+'.join(VALUES)}.1")
             return csv_for(url)
         raise RuntimeError("unexpected " + url)
+
+
+CHSP_CSV = """REF_DATE,GEO,DGUID,Property type,Estimates,UOM,UOM_ID,SCALAR_FACTOR,SCALAR_ID,VECTOR,COORDINATE,VALUE,STATUS,SYMBOL,TERMINATED,DECIMALS
+2019,"Halifax, Nova Scotia",2016A00051209034,"Total, all property types",Number of residential properties,Number,223,units,0,v1,1.1.1,120000,,,,0
+2019,"Halifax, Nova Scotia",2016A00051209034,"Total, all property types",Median assessment value,Dollars,81,units,0,v2,1.1.2,250000,,,,0
+2022,"Halifax, Nova Scotia",2016A00051209034,"Total, all property types",Median assessment value,Dollars,81,units,0,v2,1.1.2,300000,,,,0
+2022,"Halifax, Nova Scotia",2016A00051209034,Single-detached house,Median assessment value,Dollars,81,units,0,v3,1.2.2,350000,,,,0
+2022,Nova Scotia,2016A000212,"Total, all property types",Median assessment value,Dollars,81,units,0,v4,2.1.2,210000,,,,0
+"""
+
+
+def chsp_zip():
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("46100089.csv", CHSP_CSV)
+        z.writestr("46100089_MetaData.csv", "metadata")
+    return buf.getvalue()

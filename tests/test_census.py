@@ -52,3 +52,12 @@ assert dec("﻿a,b".encode("utf-8")) == "a,b"
 assert dec("a,b".encode("utf-16")) == "a,b"
 buf = io.BytesIO(); zipfile.ZipFile(buf, "w").writestr("data.csv", "x,y\n1,2"); assert dec(buf.getvalue()) == "x,y\n1,2"
 print("decode OK")
+
+# CHSP: the archived municipal median assessment table
+from globetrotter import chsp
+from census_fake import CHSP_CSV
+t = chsp.parse(CHSP_CSV)
+assert t == {"1209034": {"2019": 250000.0, "2022": 300000.0}}, t      # totals only, CSDs only
+s = chsp.summarise(t["1209034"])
+assert s == {"median_latest": 300000.0, "latest_year": "2022", "change_pct": 20.0}, s
+print("chsp OK")
