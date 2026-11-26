@@ -57,6 +57,7 @@ def main():
     <about>{e('about')}</about>
     <version>{e('version')}</version>
     <qgis_minimum_version>{e('qgisminimumversion', '3.22')}</qgis_minimum_version>
+    <qgis_maximum_version>{e('qgismaximumversion', m.get('qgisminimumversion', '3.22')[0] + '.99')}</qgis_maximum_version>
     <homepage>{e('homepage')}</homepage>
     <file_name>{zname}</file_name>
     <author_name>{e('author')}</author_name>
