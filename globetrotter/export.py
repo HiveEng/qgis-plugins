@@ -40,10 +40,12 @@ def build_rgb_vrt(hrefs, path):
 
 
 def clip_to_geotiff(src, out_tif, bounds=None, dst_wkt=None, resample="bilinear", cancelled=None,
-                    bounds_srs=None):
+                    bounds_srs=None, progress=None):
     """Clip (bounds: minx, miny, maxx, maxy, in dst CRS unless bounds_srs is given) and reproject to a
     compressed tiled GeoTIFF. Keeps the source's native pixel size."""
     def cb(pct, _msg, _data):
+        if progress:
+            progress(pct)  # 0..1
         return 0 if (cancelled and cancelled()) else 1
 
     opts = dict(

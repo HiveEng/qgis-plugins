@@ -42,3 +42,34 @@ class QgisHttp:
         b = QgsBlockingNetworkRequest()
         err = b.post(self._request(url), QByteArray(json.dumps(body).encode("utf-8")), True, self.feedback)
         return self._finish(b, err, url)
+
+
+def qt_map(fn, jobs, workers=8):
+    """Run fn(job) for each job on Qt worker threads (QThreadPool), yielding (job, result, error) as each
+    finishes. Qt threads are needed so QGIS's network timeouts work, unlike plain Python threads."""
+    import queue
+
+    from qgis.PyQt.QtCore import QRunnable, QThreadPool
+
+    class _Run(QRunnable):
+        def __init__(self, job, q):
+            super().__init__()
+            self.job, self.q = job, q
+            self.setAutoDelete(True)
+
+        def run(self):
+            try:
+                self.q.put((self.job, fn(self.job), None))
+            except Exception as e:  # reported to the caller, never raised in the pool
+                self.q.put((self.job, None, e))
+
+    pool = QThreadPool()
+    pool.setMaxThreadCount(max(1, workers))
+    q = queue.Queue()
+    for j in jobs:
+        pool.start(_Run(j, q))
+    try:
+        for _ in jobs:
+            yield q.get()
+    finally:
+        pool.waitForDone()

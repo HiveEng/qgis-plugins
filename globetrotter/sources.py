@@ -95,3 +95,38 @@ class SourceStore:
         self.data["discovered_at"] = time.time()
         self.save()
         return self.data["discovered"]
+
+    # ---------------------------------------------------------------- what "search all" includes
+    def is_included(self, url, cid=None):
+        if url in self.data.setdefault("disabled", []):
+            return False
+        return cid is None or cid not in self.data.setdefault("excluded", {}).get(url, [])
+
+    def set_included(self, url, cid, on, save=True):
+        """cid=None toggles the whole catalog."""
+        if cid is None:
+            dis = self.data.setdefault("disabled", [])
+            if on and url in dis:
+                dis.remove(url)
+            elif not on and url not in dis:
+                dis.append(url)
+        else:
+            ex = self.data.setdefault("excluded", {}).setdefault(url, [])
+            if on and cid in ex:
+                ex.remove(cid)
+            elif not on and cid not in ex:
+                ex.append(cid)
+        if save:
+            self.save()
+
+    def search_jobs(self, bbox, date_from=None, date_to=None):
+        """[(catalog_url, collection_id)] for every included collection that could cover the area/dates."""
+        from .stac import collection_relevant
+        jobs = []
+        for cat in self.catalogs:
+            if not self.is_included(cat["url"]):
+                continue
+            for c in self.collections(cat["url"]):
+                if self.is_included(cat["url"], c["id"]) and collection_relevant(c, bbox, date_from, date_to):
+                    jobs.append((cat["url"], c["id"]))
+        return jobs

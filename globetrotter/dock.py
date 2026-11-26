@@ -10,18 +10,19 @@ from qgis.core import (
     QgsFillSymbol, QgsGeometry, QgsProject, QgsRasterLayer, QgsRectangle, QgsSettings, QgsVectorLayer,
     QgsWkbTypes,
 )
-from qgis.gui import QgsFileWidget, QgsMapToolExtent, QgsProjectionSelectionWidget, QgsRubberBand
+from qgis.gui import (QgsCheckableComboBox, QgsFileWidget, QgsMapToolExtent, QgsProjectionSelectionWidget,
+                      QgsRubberBand)
 from qgis.PyQt.QtCore import QDate, Qt
-from qgis.PyQt.QtGui import QColor, QFont
+from qgis.PyQt.QtGui import QColor, QFont, QPainter
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QDockWidget,
     QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QPushButton, QSpinBox, QSplitter,
+    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QSplitter,
     QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from . import earthdata, export, satellites, stac
-from .net import QgisHttp
+from .net import QgisHttp, qt_map
 from .sources import SourceStore
 from .tasks import FuncTask
 
@@ -75,6 +76,47 @@ def _num_item(value, fmt="{:.1f}"):
     return it
 
 
+COLS = ["", "Date", "Collection", "Type", "Satellite", "Cloud %", "Pixel m", "Asset", "Item"]
+C_CHK, C_DATE, C_COL, C_TYPE, C_SAT, C_CLOUD, C_GSD, C_ASSET, C_ITEM = range(len(COLS))
+ALIGN_CENTER = _e(Qt, "AlignCenter", "AlignmentFlag.AlignCenter")
+
+
+class ProgressButton(QPushButton):
+    """A button that fills from left to right while its job runs, showing the percentage."""
+
+    def __init__(self, idle_text):
+        super().__init__(idle_text)
+        self.idle_text = idle_text
+        self._pct = None
+        self.setMinimumHeight(26)
+
+    def set_progress(self, pct, text=None):
+        self._pct = max(0.0, min(100.0, float(pct)))
+        self.setText(text or f"{self.idle_text}… {self._pct:.0f}%")
+        self.update()
+
+    def reset(self):
+        self._pct = None
+        self.setText(self.idle_text)
+        self.update()
+
+    def busy(self):
+        return self._pct is not None
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if self._pct is None:
+            return
+        p = QPainter(self)
+        r = self.rect().adjusted(2, 2, -2, -2)
+        fill = QColor(self.palette().highlight().color())
+        fill.setAlpha(170)
+        p.fillRect(r.x(), r.y(), int(r.width() * self._pct / 100), r.height(), fill)
+        p.setPen(self.palette().buttonText().color())
+        p.drawText(self.rect(), ALIGN_CENTER, self.text())
+        p.end()
+
+
 class GlobeTrotterDock(QDockWidget):
     def __init__(self, iface):
         super().__init__("GlobeTrotter")
@@ -85,8 +127,9 @@ class GlobeTrotterDock(QDockWidget):
         self.signer = stac.Signer(self.http)
         store_path = os.path.join(QgsApplication.qgisSettingsDirPath(), "globetrotter", "sources.json")
         self.store = SourceStore(store_path)
-        self.items = []
-        self.item_catalog = None
+        self.rows = []      # [(catalog_url, item)] from the last search
+        self.results = {}   # {catalog_url: [items]}
+        self._filling = False
         self.area_rect, self.area_crs = None, None
         self._tasks = set()
         self._prev_tool = None
@@ -104,7 +147,6 @@ class GlobeTrotterDock(QDockWidget):
         self.setWidget(tabs)
 
         self._load_settings()
-        self._fill_catalog_combo()
         self._fill_sources_tree()
         self.auto_refresh()
 
@@ -113,21 +155,7 @@ class GlobeTrotterDock(QDockWidget):
         w = QWidget()
         lay = QVBoxLayout(w)
 
-        row = QHBoxLayout()
-        self.catalog_combo = QComboBox()
-        self.catalog_combo.currentIndexChanged.connect(self._fill_collections)
-        row.addWidget(QLabel("Catalog"))
-        row.addWidget(self.catalog_combo, 1)
-        lay.addLayout(row)
-
-        self.col_filter = QLineEdit()
-        self.col_filter.setPlaceholderText("Filter collections (e.g. sentinel, naip, dem, lidar)")
-        self.col_filter.textChanged.connect(self._filter_collections)
-        lay.addWidget(self.col_filter)
-        self.col_list = QListWidget()
-        self.col_list.setMaximumHeight(140)
-        lay.addWidget(self.col_list)
-
+        # 1 — Area first
         area = QGroupBox("Area")
         al = QVBoxLayout(area)
         self.area_label = QLabel("No area set")
@@ -145,15 +173,15 @@ class GlobeTrotterDock(QDockWidget):
         filt = QFormLayout()
         dates = QHBoxLayout()
         self.any_date = QCheckBox("Any date")
-        self.date_from = QDateEdit(QDate.currentDate().addYears(-1))
+        self.date_from = QDateEdit(QDate.currentDate().addMonths(-1))
         self.date_to = QDateEdit(QDate.currentDate())
         for d in (self.date_from, self.date_to):
             d.setCalendarPopup(True)
             d.setDisplayFormat("yyyy-MM-dd")
         self.any_date.toggled.connect(lambda on: (self.date_from.setEnabled(not on), self.date_to.setEnabled(not on)))
-        dates.addWidget(self.date_from)
+        dates.addWidget(self.date_from, 1)
         dates.addWidget(QLabel("to"))
-        dates.addWidget(self.date_to)
+        dates.addWidget(self.date_to, 1)
         dates.addWidget(self.any_date)
         filt.addRow("Dates", dates)
         nums = QHBoxLayout()
@@ -165,13 +193,15 @@ class GlobeTrotterDock(QDockWidget):
         self.max_items.setRange(1, 2000)
         self.max_items.setValue(100)
         self.max_items.setSuffix(" per collection")
-        nums.addWidget(self.max_cloud)
-        nums.addWidget(self.max_items)
+        nums.addWidget(self.max_cloud, 1)
+        nums.addWidget(self.max_items, 1)
         filt.addRow("Limits", nums)
         lay.addLayout(filt)
 
+        # 2 + 3 — one Search button that is also the progress bar; searches every ticked source
         sb = QHBoxLayout()
-        self.search_btn = QPushButton("Search")
+        self.search_btn = ProgressButton("Search")
+        self.search_btn.setToolTip("Searches every catalog and collection ticked in the Sources tab")
         self.search_btn.clicked.connect(self.run_search)
         self.cancel_btn = QPushButton("Cancel")
         self.cancel_btn.setEnabled(False)
@@ -179,24 +209,32 @@ class GlobeTrotterDock(QDockWidget):
         sb.addWidget(self.search_btn, 1)
         sb.addWidget(self.cancel_btn)
         lay.addLayout(sb)
-        self.progress = QProgressBar()
-        self.progress.setMaximumHeight(14)
         self.status = QLabel("")
         self.status.setWordWrap(True)
-        lay.addWidget(self.progress)
+        self.status.setVisible(False)
         lay.addWidget(self.status)
 
+        # 4 — which catalogs' results to show
+        cr = QHBoxLayout()
+        cr.addWidget(QLabel("Catalog"))
+        self.result_catalogs = QgsCheckableComboBox()
+        self.result_catalogs.setDefaultText("Search to see which catalogs have data here")
+        # dataChanged also fires for programmatic changes (checkedItemsChanged doesn't on every QGIS version)
+        self.result_catalogs.model().dataChanged.connect(self._result_catalogs_changed)
+        cr.addWidget(self.result_catalogs, 1)
+        lay.addLayout(cr)
+
         split = QSplitter(VERTICAL)
-        self.table = QTableWidget(0, 8)
-        self.table.setHorizontalHeaderLabels(["", "Date", "Collection", "Satellite", "Cloud %", "Pixel m", "Asset", "Item"])
+        # 5 — Type column
+        self.table = QTableWidget(0, len(COLS))
+        self.table.setHorizontalHeaderLabels(COLS)
         self.table.setSelectionBehavior(SELECT_ROWS)
         self.table.setEditTriggers(NO_EDIT)
         self.table.verticalHeader().setVisible(False)
         hh = self.table.horizontalHeader()
-        for i in range(7):
+        for i in range(len(COLS) - 1):
             hh.setSectionResizeMode(i, TO_CONTENTS)
-        hh.setSectionResizeMode(7, STRETCH)
-        self.table.itemSelectionChanged.connect(self._highlight_selected)
+        hh.setSectionResizeMode(len(COLS) - 1, STRETCH)
         split.addWidget(self.table)
 
         bottom = QWidget()
@@ -215,6 +253,8 @@ class GlobeTrotterDock(QDockWidget):
         dlf = QFormLayout(dl)
         self.out_dir = QgsFileWidget()
         self.out_dir.setStorageMode(DIR_MODE)
+        self.out_dir.setToolTip("Defaults to a GlobeTrotter folder inside the current project's folder")
+        self.out_dir.fileChanged.connect(self._out_dir_edited)
         dlf.addRow("Folder", self.out_dir)
         self.out_crs = QgsProjectionSelectionWidget()
         self.out_crs.setCrs(QgsProject.instance().crs())
@@ -228,6 +268,7 @@ class GlobeTrotterDock(QDockWidget):
         self.resample.addItems(["bilinear", "cubic", "near", "lanczos", "average"])
         opts.addWidget(self.keep_crs)
         opts.addWidget(self.clip)
+        opts.addStretch(1)
         opts.addWidget(QLabel("Resample"))
         opts.addWidget(self.resample)
         dlf.addRow(opts)
@@ -241,7 +282,8 @@ class GlobeTrotterDock(QDockWidget):
         fmts.addWidget(self.fmt_cad)
         fmts.addWidget(self.add_dl)
         dlf.addRow(fmts)
-        self.dl_btn = QPushButton("Download checked")
+        # 7 — Download button that is also the progress bar
+        self.dl_btn = ProgressButton("Download checked")
         self.dl_btn.clicked.connect(self.download_checked)
         dlf.addRow(self.dl_btn)
         bl.addWidget(dl)
@@ -263,9 +305,16 @@ class GlobeTrotterDock(QDockWidget):
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["Source / collection", "ID", "From", "To", "Pixel m", "License"])
         self.tree.setSortingEnabled(True)
-        self.tree.itemDoubleClicked.connect(self._use_collection)
+        self.tree.itemChanged.connect(self._tree_check_changed)
         lay.addWidget(self.tree, 1)
-        lay.addWidget(QLabel("Double-click a collection to search it. Bold = new since last refresh."))
+        tick = QHBoxLayout()
+        tick.addWidget(QLabel("Ticked sources are searched. Bold = new since last refresh."), 1)
+        for text, on in (("Tick shown", True), ("Untick shown", False)):
+            b = QPushButton(text)
+            b.setToolTip("Applies to the collections the search box is showing")
+            b.clicked.connect(lambda _=False, on=on: self._tick_shown(on))
+            tick.addWidget(b)
+        lay.addLayout(tick)
 
         r1 = QHBoxLayout()
         for text, fn in (("Refresh now", lambda: self.refresh_sources(force=True)),
@@ -326,11 +375,11 @@ class GlobeTrotterDock(QDockWidget):
     def show_selected_satellite(self):
         rows = sorted({i.row() for i in self.table.selectedItems()})
         if not rows:
-            self.status.setText("Select a result row first.")
+            self.set_status("Select a result row first.")
             return
-        sid = self.table.item(rows[0], 3).data(USER)
+        sid = self.table.item(rows[0], C_SAT).data(USER)
         if not sid:
-            self.status.setText("No fact sheet for this platform yet.")
+            self.set_status("No fact sheet for this platform yet.")
             return
         self.tabs.setCurrentIndex(2)
         for i in range(self.sat_list.count()):
@@ -366,105 +415,84 @@ class GlobeTrotterDock(QDockWidget):
             if sid:
                 self.sat_card.setHtml(satellites.html_card(sid, self.orbits.get(sid)))
 
-        self._start("GlobeTrotter: satellite orbits", work, done, busy=False)
+        self._start("GlobeTrotter: satellite orbits", work, done)
 
     # ====================================================================== settings
     def _load_settings(self):
         s = QgsSettings()
-        self.out_dir.setFilePath(s.value(SETTINGS + "out_dir", os.path.expanduser("~")))
         crs = s.value(SETTINGS + "out_crs", "")
         if crs:
             self.out_crs.setCrs(QgsCoordinateReferenceSystem(crs))
         self.fmt_cad.setChecked(s.value(SETTINGS + "fmt_cad", False, type=bool))
         self.keep_crs.setChecked(s.value(SETTINGS + "keep_crs", False, type=bool))
         self.max_cloud.setValue(s.value(SETTINGS + "max_cloud", 30, type=int))
+        self._dir_overridden = False
+        self._apply_default_out_dir()
+        QgsProject.instance().homePathChanged.connect(self._project_changed)
 
     def _save_settings(self):
         s = QgsSettings()
-        s.setValue(SETTINGS + "out_dir", self.out_dir.filePath())
         s.setValue(SETTINGS + "out_crs", self.out_crs.crs().authid() or self.out_crs.crs().toWkt())
         s.setValue(SETTINGS + "fmt_cad", self.fmt_cad.isChecked())
         s.setValue(SETTINGS + "keep_crs", self.keep_crs.isChecked())
         s.setValue(SETTINGS + "max_cloud", self.max_cloud.value())
-        s.setValue(SETTINGS + "catalog", self.current_catalog_url() or "")
+
+    # ---------------------------------------------------------------- 6: default output folder
+    @staticmethod
+    def default_out_dir():
+        """<project folder>/GlobeTrotter; for an unsaved project, ~/GlobeTrotter."""
+        home = QgsProject.instance().homePath()
+        return os.path.join(home or os.path.expanduser("~"), "GlobeTrotter")
+
+    def _apply_default_out_dir(self):
+        self._setting_dir = True
+        self.out_dir.setFilePath(self.default_out_dir())
+        self._setting_dir = False
+
+    def _out_dir_edited(self, path):
+        if not getattr(self, "_setting_dir", False):
+            self._dir_overridden = os.path.normpath(path or "") != os.path.normpath(self.default_out_dir())
+
+    def _project_changed(self, *_):
+        if not self._dir_overridden:
+            self._apply_default_out_dir()
 
     # ====================================================================== tasks
-    def _start(self, desc, fn, done, busy=True):
+    def _start(self, desc, fn, done, button=None, label=None):
+        """Run fn in the background; if a ProgressButton is given it shows the progress and is locked."""
         def wrapped(ok, result, err):
             self._tasks.discard(task)
-            if busy:
-                self._busy(False)
+            if button is not None:
+                button.reset()
+                self._lock(False)
             done(ok, result, err)
 
         task = FuncTask(desc, fn, wrapped)
-        if busy:
-            self._busy(True)
-            task.progressChanged.connect(lambda p: self.progress.setValue(int(p)))
+        if button is not None:
+            self._lock(True)
+            button.set_progress(0)
+            task.progressChanged.connect(lambda p: button.set_progress(p, label(p) if label else None))
         self._tasks.add(task)
         QgsApplication.taskManager().addTask(task)
         return task
 
-    def _busy(self, on):
+    def _lock(self, on):
         self.search_btn.setEnabled(not on)
         self.dl_btn.setEnabled(not on)
         self.cancel_btn.setEnabled(on)
-        if not on:
-            self.progress.setValue(100)
 
     def cancel_tasks(self):
         for t in list(self._tasks):
             t.cancel()
 
+    def set_status(self, text):
+        self.status.setText(text or "")
+        self.status.setVisible(bool(text))
+
     def _fail(self, what, err):
-        self.status.setText(f"{what} failed. See the GlobeTrotter tab in the Log Messages panel.")
+        self.set_status(f"{what} failed. See the GlobeTrotter tab in the Log Messages panel.")
         from qgis.core import QgsMessageLog
         QgsMessageLog.logMessage(err or "cancelled", "GlobeTrotter")
-
-    # ====================================================================== catalogs & collections
-    def current_catalog_url(self):
-        return self.catalog_combo.currentData()
-
-    def _fill_catalog_combo(self, select=None):
-        select = select or self.current_catalog_url() or QgsSettings().value(SETTINGS + "catalog", "")
-        self.catalog_combo.blockSignals(True)
-        self.catalog_combo.clear()
-        for c in self.store.catalogs:
-            self.catalog_combo.addItem(c["name"], c["url"])
-        i = self.catalog_combo.findData(select)
-        self.catalog_combo.setCurrentIndex(max(i, 0))
-        self.catalog_combo.blockSignals(False)
-        self._fill_collections()
-
-    def _fill_collections(self, *_):
-        url = self.current_catalog_url()
-        self.col_list.clear()
-        if not url:
-            return
-        cols = self.store.collections(url)
-        if not cols:
-            self.status.setText("Loading collections…")
-            self.refresh_sources(urls=[url], force=True)
-            return
-        for c in cols:
-            label = c["title"] if c["title"] == c["id"] else f"{c['title']}  [{c['id']}]"
-            it = QListWidgetItem(label)
-            it.setFlags(it.flags() | CHECKABLE)
-            it.setCheckState(UNCHECKED)
-            it.setData(USER, c["id"])
-            tip = f"{c['id']}\n{c['start']} → {c['end'] or 'present'}\n\n{c['description'][:600]}"
-            it.setToolTip(tip)
-            self.col_list.addItem(it)
-        self._filter_collections(self.col_filter.text())
-
-    def _filter_collections(self, text):
-        t = (text or "").lower()
-        for i in range(self.col_list.count()):
-            it = self.col_list.item(i)
-            it.setHidden(bool(t) and t not in (it.text() + it.toolTip()).lower())
-
-    def checked_collections(self):
-        return [self.col_list.item(i).data(USER) for i in range(self.col_list.count())
-                if self.col_list.item(i).checkState() == CHECKED]
 
     # ====================================================================== sources tab logic
     def auto_refresh(self):
@@ -491,13 +519,11 @@ class GlobeTrotterDock(QDockWidget):
                 for u, e in errors.items():
                     QgsMessageLog.logMessage(f"{u}: {e}", "GlobeTrotter")
             self._fill_sources_tree()
-            self._fill_collections()
-            if self.status.text().startswith("Loading collections"):
-                self.status.setText("")
 
-        self._start("GlobeTrotter: refresh sources", work, done, busy=False)
+        self._start("GlobeTrotter: refresh sources", work, done)
 
     def _fill_sources_tree(self):
+        self._filling = True
         self.tree.clear()
         bold = QFont()
         bold.setBold(True)
@@ -510,12 +536,18 @@ class GlobeTrotterDock(QDockWidget):
             top.setToolTip(0, cat.get("note", ""))
             top.setFont(0, bold)
             top.setData(0, USER, ("catalog", cat["url"], None))
+            top.setFlags(top.flags() | CHECKABLE)
+            cat_on = self.store.is_included(cat["url"])
+            top.setCheckState(0, CHECKED if cat_on else UNCHECKED)
             for c in cols:
                 gsd = c.get("gsd")
                 ch = QTreeWidgetItem([c["title"], c["id"], c["start"], c["end"] or "present",
                                       "" if gsd is None else f"{gsd:g}", c["license"]])
                 ch.setToolTip(0, c["description"][:800])
                 ch.setData(0, USER, ("collection", cat["url"], c["id"]))
+                ch.setFlags(ch.flags() | CHECKABLE)
+                ch.setCheckState(0, CHECKED if self.store.is_included(cat["url"], c["id"]) else UNCHECKED)
+                ch.setDisabled(not cat_on)
                 ch.setData(1, USER, " ".join([c["description"], " ".join(map(str, c.get("keywords", [])))]).lower())
                 if c.get("new"):
                     ch.setFont(0, bold)
@@ -529,6 +561,32 @@ class GlobeTrotterDock(QDockWidget):
                               + (f", {new} new" if new else "")
                               + (f". {nd} more public catalogs known from STAC Index." if nd else "."))
         self._filter_sources_tree(self.src_filter.text())
+        self._filling = False
+
+    def _tree_check_changed(self, item, col):
+        if self._filling or col != 0:
+            return
+        kind, url, cid = item.data(0, USER) or (None, None, None)
+        on = item.checkState(0) == CHECKED
+        if kind == "catalog":
+            self.store.set_included(url, None, on)
+            for j in range(item.childCount()):
+                item.child(j).setDisabled(not on)
+        elif kind == "collection":
+            self.store.set_included(url, cid, on)
+
+    def _tick_shown(self, on):
+        self._filling = True
+        for i in range(self.tree.topLevelItemCount()):
+            top = self.tree.topLevelItem(i)
+            url = top.data(0, USER)[1]
+            for j in range(top.childCount()):
+                ch = top.child(j)
+                if not ch.isHidden():
+                    ch.setCheckState(0, CHECKED if on else UNCHECKED)
+                    self.store.set_included(url, ch.data(0, USER)[2], on, save=False)
+        self.store.save()
+        self._filling = False
 
     def _filter_sources_tree(self, text):
         t = (text or "").lower()
@@ -544,18 +602,6 @@ class GlobeTrotterDock(QDockWidget):
             top.setHidden(bool(t) and not any_vis and t not in top.text(0).lower())
             top.setExpanded(bool(t))
 
-    def _use_collection(self, item, _col):
-        kind, url, cid = item.data(0, USER) or (None, None, None)
-        if kind != "collection":
-            return
-        self._fill_catalog_combo(select=url)
-        for i in range(self.col_list.count()):
-            it = self.col_list.item(i)
-            if it.data(USER) == cid:
-                it.setCheckState(CHECKED)
-                self.col_list.scrollToItem(it)
-        self.tabs.setCurrentIndex(0)
-
     def _set_refresh_days(self, v):
         self.store.data["refresh_days"] = v
         self.store.save()
@@ -567,7 +613,6 @@ class GlobeTrotterDock(QDockWidget):
                 return
             name, ok = QInputDialog.getText(self, "Add STAC catalog", "Name:", text=url.strip())
         self.store.add_catalog(name, url.strip())
-        self._fill_catalog_combo(select=url.strip().rstrip("/"))
         self.refresh_sources(urls=[url.strip().rstrip("/")], force=True)
 
     def remove_catalog(self):
@@ -580,7 +625,6 @@ class GlobeTrotterDock(QDockWidget):
                 != _e(QMessageBox, "Yes", "StandardButton.Yes"):
             return
         self.store.remove_catalog(url)
-        self._fill_catalog_combo()
         self._fill_sources_tree()
 
     def discover(self):
@@ -598,7 +642,7 @@ class GlobeTrotterDock(QDockWidget):
         if cached and time.time() - self.store.data.get("discovered_at", 0) < 7 * 86400:
             self._discover_dialog(cached)
         else:
-            self._start("GlobeTrotter: discover catalogs", work, done, busy=False)
+            self._start("GlobeTrotter: discover catalogs", work, done)
 
     def _discover_dialog(self, found):
         have = {c["url"] for c in self.store.catalogs}
@@ -634,8 +678,7 @@ class GlobeTrotterDock(QDockWidget):
                 self.store.add_catalog(c["name"], c["url"], c.get("note", ""))
                 added.append(c["url"])
         if added:
-            self._fill_catalog_combo()
-            self.refresh_sources(urls=added, force=True)
+                self.refresh_sources(urls=added, force=True)
 
     def export_sources_csv(self):
         path, _ = QFileDialog.getSaveFileName(self, "Export source list", os.path.expanduser("~/stac_sources.csv"), "CSV (*.csv)")
@@ -696,7 +739,7 @@ class GlobeTrotterDock(QDockWidget):
                 else:
                     result.setText("✖ " + ((err or "").strip().splitlines() or ["Login failed"])[-1])
             self._start("GlobeTrotter: test NASA login", lambda t: (earthdata.forget_token(), earthdata.ensure_token()),
-                        done, busy=False)
+                        done)
 
         def do_save():
             if not user.text().strip():
@@ -737,7 +780,7 @@ class GlobeTrotterDock(QDockWidget):
         tool.extentChanged.connect(got)
         self._extent_tool = tool
         self.canvas.setMapTool(tool)
-        self.status.setText("Drag a rectangle on the map.")
+        self.set_status("Drag a rectangle on the map.")
 
     def area_from_canvas(self):
         self.set_area(self.canvas.extent(), self.canvas.mapSettings().destinationCrs())
@@ -745,7 +788,7 @@ class GlobeTrotterDock(QDockWidget):
     def area_from_layer(self):
         lyr = self.iface.activeLayer()
         if lyr is None:
-            self.status.setText("Select a layer in the Layers panel first.")
+            self.set_status("Select a layer in the Layers panel first.")
             return
         rect = lyr.boundingBoxOfSelected() if isinstance(lyr, QgsVectorLayer) and lyr.selectedFeatureCount() else lyr.extent()
         self.set_area(rect, lyr.crs())
@@ -763,7 +806,7 @@ class GlobeTrotterDock(QDockWidget):
         g = QgsGeometry.fromRect(self.area_rect)
         g.transform(tr)
         self.band.setToGeometry(g, None)
-        self.status.setText("")
+        self.set_status("")
 
     def bbox_4326(self):
         tr = QgsCoordinateTransform(self.area_crs, WGS84, QgsProject.instance())
@@ -772,51 +815,86 @@ class GlobeTrotterDock(QDockWidget):
 
     # ====================================================================== search
     def run_search(self):
-        url = self.current_catalog_url()
-        cols = self.checked_collections()
-        if not cols:
-            self.status.setText("Tick at least one collection.")
-            return
         if self.area_rect is None:
-            self.status.setText("Set an area first.")
+            self.set_status("Set an area first.")
             return
         self._save_settings()
         bbox = self.bbox_4326()
-        dt = None
+        dt, d0, d1 = None, None, None
         if not self.any_date.isChecked():
-            dt = f"{self.date_from.date().toString('yyyy-MM-dd')}T00:00:00Z/{self.date_to.date().toString('yyyy-MM-dd')}T23:59:59Z"
+            d0 = self.date_from.date().toString("yyyy-MM-dd")
+            d1 = self.date_to.date().toString("yyyy-MM-dd")
+            dt = f"{d0}T00:00:00Z/{d1}T23:59:59Z"
         max_cloud = None if self.max_cloud.value() >= 100 else self.max_cloud.value()
         max_items = self.max_items.value()
-        self.status.setText(f"Searching {len(cols)} collection(s)…")
+        unknown = [c["url"] for c in self.store.catalogs
+                   if self.store.is_included(c["url"]) and not self.store.collections(c["url"])]
+        self.set_status("")
         self.table.setRowCount(0)
-        catalog = self.store.catalog(url)
 
         def work(task):
-            return stac.search(QgisHttp(), url, cols, bbox, dt, max_items, max_cloud,
-                               progress=lambda i, n, c: task.setProgress(100 * i / max(n, 1)),
-                               cancelled=task.isCanceled)
+            if unknown:  # first run: learn what these catalogs hold
+                self.store.refresh(QgisHttp(), unknown, cancelled=task.isCanceled,
+                                   progress=lambda i, n, u: task.setProgress(10 * i / max(n, 1)))
+            jobs = self.store.search_jobs(bbox, d0, d1)
+            res, errs = stac.search_all(QgisHttp, jobs, bbox, dt, max_items, max_cloud,
+                                        progress=lambda i, n, c: task.setProgress(10 + 90 * i / max(n, 1)),
+                                        cancelled=task.isCanceled, mapper=qt_map)
+            return res, errs, len(jobs)
 
         def done(ok, result, err):
-            if not ok:
-                self._fail("Search", err)
+            if unknown:
+                self._fill_sources_tree()
+            if not ok and not result:
+                if err:
+                    self._fail("Search", err)
+                else:
+                    self.set_status("Search cancelled.")
                 return
-            items, errors = result
-            self.items, self.item_catalog = items, catalog
-            self._fill_table()
-            msg = f"{len(items)} items found."
+            res, errors, n_jobs = result
+            self.results = res
+            self._fill_result_catalogs()
+            total = sum(len(v) for v in res.values())
+            msg = (f"{total} items in {len(res)} catalog(s), from {n_jobs} collections searched."
+                   if total else f"Nothing found in {n_jobs} collections for this area and dates.")
             if errors:
-                msg += f" {len(errors)} collection(s) failed: " + ", ".join(c for c, _ in errors)
+                msg += f" {len(errors)} collection(s) didn't answer (details in Log Messages)."
                 from qgis.core import QgsMessageLog
-                for c, e in errors:
-                    QgsMessageLog.logMessage(f"{c}: {e}", "GlobeTrotter")
-            self.status.setText(msg)
+                for u, c, e in errors:
+                    QgsMessageLog.logMessage(f"{u} {c}: {e}", "GlobeTrotter")
+            self.set_status(msg)
 
-        self._start("GlobeTrotter: search", work, done)
+        self._start("GlobeTrotter: search", work, done, self.search_btn)
+
+    def _result_catalogs_changed(self, *_):
+        if not getattr(self, "_filling_catalogs", False):
+            self._fill_table()
+
+    def _fill_result_catalogs(self):
+        self._filling_catalogs = True
+        self.result_catalogs.blockSignals(True)
+        self.result_catalogs.clear()
+        for cat in self.store.catalogs:
+            items = self.results.get(cat["url"])
+            if items:
+                self.result_catalogs.addItem(f"{cat['name']} ({len(items)})", cat["url"])
+                self.result_catalogs.setItemCheckState(self.result_catalogs.count() - 1, CHECKED)
+        self.result_catalogs.blockSignals(False)
+        self._filling_catalogs = False
+        self._fill_table()
+
+    def shown_catalogs(self):
+        cb = self.result_catalogs
+        return {cb.itemData(i) for i in range(cb.count()) if cb.itemCheckState(i) == CHECKED}
 
     def _fill_table(self):
+        shown = self.shown_catalogs()
+        self.rows = [(url, it) for url in [c["url"] for c in self.store.catalogs] if url in shown
+                     for it in self.results.get(url, [])]
+        cols_by_id = {(u, c["id"]): c for u in shown for c in self.store.collections(u)}
         self.table.setSortingEnabled(False)
         self.table.setRowCount(0)
-        for idx, item in enumerate(self.items):
+        for idx, (url, item) in enumerate(self.rows):
             row = stac.item_row(item)
             assets = stac.raster_assets(item)
             r = self.table.rowCount()
@@ -825,49 +903,53 @@ class GlobeTrotterDock(QDockWidget):
             chk.setFlags(chk.flags() | CHECKABLE)
             chk.setCheckState(UNCHECKED)
             chk.setData(USER, idx)
-            self.table.setItem(r, 0, chk)
-            self.table.setItem(r, 1, QTableWidgetItem(row["datetime"]))
-            self.table.setItem(r, 2, QTableWidgetItem(row["collection"]))
+            self.table.setItem(r, C_CHK, chk)
+            self.table.setItem(r, C_DATE, QTableWidgetItem(row["datetime"]))
+            colw = QTableWidgetItem(row["collection"])
+            colw.setToolTip((self.store.catalog(url) or {}).get("name", url))
+            self.table.setItem(r, C_COL, colw)
+            self.table.setItem(r, C_TYPE, QTableWidgetItem(stac.dataset_type(item, cols_by_id.get((url, row["collection"])))))
             sid = satellites.lookup(row["platform"], row["collection"], row["id"])
             sat = QTableWidgetItem(satellites.SATELLITES[sid]["name"] if sid else (row["platform"] or ""))
             sat.setData(USER, sid)
             if sid:
                 sat.setToolTip("Select the row and press Satellite info")
-            self.table.setItem(r, 3, sat)
-            self.table.setItem(r, 4, _num_item(row["cloud"]))
-            self.table.setItem(r, 5, _num_item(row["gsd"], "{:g}"))
+            self.table.setItem(r, C_SAT, sat)
+            self.table.setItem(r, C_CLOUD, _num_item(row["cloud"]))
+            self.table.setItem(r, C_GSD, _num_item(row["gsd"], "{:g}"))
             combo = QComboBox()
             combo.addItems(assets or ["(no raster asset)"])
-            self.table.setCellWidget(r, 6, combo)
+            self.table.setCellWidget(r, C_ASSET, combo)
             it = QTableWidgetItem(row["id"])
             it.setToolTip(json.dumps(item.get("properties", {}), indent=1)[:2000])
-            self.table.setItem(r, 7, it)
+            self.table.setItem(r, C_ITEM, it)
         self.table.setSortingEnabled(True)
 
     def _check_all(self, on):
         for r in range(self.table.rowCount()):
-            self.table.item(r, 0).setCheckState(CHECKED if on else UNCHECKED)
+            self.table.item(r, C_CHK).setCheckState(CHECKED if on else UNCHECKED)
 
     def _chosen(self):
-        """[(item, asset_key)] for checked rows, or selected rows if nothing is checked."""
-        rows = [r for r in range(self.table.rowCount()) if self.table.item(r, 0).checkState() == CHECKED]
+        """[(catalog_url, item, asset_key)] for checked rows, or selected rows if nothing is checked."""
+        rows = [r for r in range(self.table.rowCount()) if self.table.item(r, C_CHK).checkState() == CHECKED]
         if not rows:
             rows = sorted({i.row() for i in self.table.selectedItems()})
         out = []
         for r in rows:
-            item = self.items[self.table.item(r, 0).data(USER)]
-            key = self.table.cellWidget(r, 6).currentText()
+            url, item = self.rows[self.table.item(r, C_CHK).data(USER)]
+            key = self.table.cellWidget(r, C_ASSET).currentText()
             if key != "(no raster asset)":
-                out.append((item, key))
+                out.append((url, item, key))
         return out
 
-    def _resolve(self, item, key, tmpdir):
+    def _resolve(self, url, item, key, tmpdir):
         """Return a GDAL-openable path for an item's asset (signed, or NASA-authenticated, if needed)."""
+        catalog = self.store.catalog(url) or {}
         col = item.get("collection")
         assets = item["assets"]
         keys = stac.rgb_keys(item) if key == stac.RGB_PSEUDO else [key]
-        hrefs = [self.signer.sign(assets[k]["href"], col, self.item_catalog) for k in keys]
-        if (self.item_catalog or {}).get("auth") == "earthdata" or any(earthdata.is_nasa(h) for h in hrefs):
+        hrefs = [self.signer.sign(assets[k]["href"], col, catalog) for k in keys]
+        if catalog.get("auth") == "earthdata" or any(earthdata.is_nasa(h) for h in hrefs):
             earthdata.ensure_token()
         if key == stac.RGB_PSEUDO:
             return export.build_rgb_vrt(hrefs, os.path.join(tmpdir, export.safe_name(item["id"]) + "_rgb.vrt"))
@@ -875,22 +957,23 @@ class GlobeTrotterDock(QDockWidget):
 
     # ====================================================================== footprints, stream
     def add_footprints(self):
-        if not self.items:
+        if not self.rows:
             return
-        lyr = QgsVectorLayer("Polygon?crs=EPSG:4326", "STAC footprints", "memory")
+        lyr = QgsVectorLayer("Polygon?crs=EPSG:4326", "GlobeTrotter footprints", "memory")
         pr = lyr.dataProvider()
-        pr.addAttributes([_field("item", str), _field("collection", str), _field("datetime", str),
-                          _field("cloud", float), _field("gsd", float)])
+        pr.addAttributes([_field("item", str), _field("collection", str), _field("type", str),
+                          _field("datetime", str), _field("cloud", float), _field("gsd", float)])
         lyr.updateFields()
         feats = []
-        for item in self.items:
+        for _url, item in self.rows:
             if not item.get("geometry"):
                 continue
             g = ogr.CreateGeometryFromJson(json.dumps(item["geometry"]))
             f = QgsFeature(lyr.fields())
             f.setGeometry(QgsGeometry.fromWkt(g.ExportToWkt()))
             row = stac.item_row(item)
-            f.setAttributes([row["id"], row["collection"], row["datetime"], row["cloud"], row["gsd"]])
+            f.setAttributes([row["id"], row["collection"], stac.dataset_type(item), row["datetime"],
+                             row["cloud"], row["gsd"]])
             feats.append(f)
         pr.addFeatures(feats)
         lyr.updateExtents()
@@ -904,16 +987,16 @@ class GlobeTrotterDock(QDockWidget):
     def stream_checked(self):
         chosen = self._chosen()
         if not chosen:
-            self.status.setText("Tick or select rows first.")
+            self.set_status("Tick or select rows first.")
             return
         tmpdir = tempfile.mkdtemp(prefix="globetrotter_")
 
         def work(task):
             out = []
-            for i, (item, key) in enumerate(chosen):
+            for i, (url, item, key) in enumerate(chosen):
                 if task.isCanceled():
                     break
-                out.append((f"{item['id']} [{key}]", self._resolve(item, key, tmpdir)))
+                out.append((f"{item['id']} [{key}]", self._resolve(url, item, key, tmpdir)))
                 task.setProgress(100 * (i + 1) / len(chosen))
             return out
 
@@ -925,26 +1008,29 @@ class GlobeTrotterDock(QDockWidget):
                 lyr = QgsRasterLayer(path, name, "gdal")
                 if lyr.isValid():
                     QgsProject.instance().addMapLayer(lyr)
-            self.status.setText(f"Added {len(layers)} layer(s), streamed from the archive. "
+            self.set_status(f"Added {len(layers)} layer(s), streamed from the archive. "
                                 "Planetary Computer links expire after about an hour; download to keep.")
 
-        self._start("GlobeTrotter: open layers", work, done)
+        self._start("GlobeTrotter: open layers", work, done, self.dl_btn,
+                    lambda p: f"Opening layers… {p:.0f}%")
 
     # ====================================================================== download
     def download_checked(self):
         chosen = self._chosen()
         if not chosen:
-            self.status.setText("Tick or select rows first.")
+            self.set_status("Tick or select rows first.")
             return
-        out_dir = self.out_dir.filePath()
-        if not out_dir or not os.path.isdir(out_dir):
-            self.status.setText("Pick an output folder.")
+        out_dir = self.out_dir.filePath() or self.default_out_dir()
+        try:
+            os.makedirs(out_dir, exist_ok=True)  # e.g. <project>/GlobeTrotter on first use
+        except OSError as e:
+            self.set_status(f"Can't create the output folder: {e}")
             return
         if not (self.fmt_tif.isChecked() or self.fmt_cad.isChecked()):
-            self.status.setText("Pick at least one format.")
+            self.set_status("Pick at least one format.")
             return
         if self.clip.isChecked() and self.area_rect is None:
-            self.status.setText("Set an area, or untick Clip to area.")
+            self.set_status("Set an area, or untick Clip to area.")
             return
         if not self.clip.isChecked() and len(chosen) > 3:
             if QMessageBox.question(self, "Full scenes", f"Download {len(chosen)} full scenes without clipping? "
@@ -963,20 +1049,21 @@ class GlobeTrotterDock(QDockWidget):
             bounds, bounds_srs = tuple(self.bbox_4326()), "EPSG:4326"
         want_tif, want_cad, resample = self.fmt_tif.isChecked(), self.fmt_cad.isChecked(), self.resample.currentText()
         tmpdir = tempfile.mkdtemp(prefix="globetrotter_")
-        self.status.setText(f"Downloading {len(chosen)} item(s)…")
+        self.set_status("")
 
         def work(task):
             done_files, errors = [], []
             n = len(chosen)
-            for i, (item, key) in enumerate(chosen):
+            for i, (url, item, key) in enumerate(chosen):
                 if task.isCanceled():
                     break
                 row = stac.item_row(item)
                 base = export.safe_name(f"{row['collection']}_{row['datetime'][:10]}_{item['id']}_{key}")
                 tif = os.path.join(out_dir if want_tif else tmpdir, base + ".tif")
                 try:
-                    src = self._resolve(item, key, tmpdir)
-                    export.clip_to_geotiff(src, tif, bounds, dst_wkt, resample, task.isCanceled, bounds_srs)
+                    src = self._resolve(url, item, key, tmpdir)
+                    export.clip_to_geotiff(src, tif, bounds, dst_wkt, resample, task.isCanceled, bounds_srs,
+                                           progress=lambda f, i=i: task.setProgress(100 * (i + f) / n))
                     if want_tif:
                         done_files.append(tif)
                     if want_cad:
@@ -1004,9 +1091,11 @@ class GlobeTrotterDock(QDockWidget):
                 from qgis.core import QgsMessageLog
                 for e in errors:
                     QgsMessageLog.logMessage(e, "GlobeTrotter")
-            self.status.setText(msg)
+            self.set_status(msg)
 
-        self._start("GlobeTrotter: download", work, done)
+        n_items = len(chosen)
+        self._start("GlobeTrotter: download", work, done, self.dl_btn,
+                    lambda p: f"Downloading {min(n_items, int(p / 100 * n_items) + 1)} of {n_items}… {p:.0f}%")
 
     # ====================================================================== cleanup
     def closeEvent(self, e):

@@ -269,3 +269,100 @@ def _link(doc, rel):
         if ln.get("rel") == rel:
             return ln
     return None
+
+
+# ----------------------------------------------------------------------------- search everything
+
+def collection_relevant(col, bbox, date_from=None, date_to=None):
+    """Skip collections whose published extent can't overlap the area or dates. Unknown extent = keep."""
+    cb = col.get("bbox")
+    if cb and len(cb) in (4, 6) and None not in cb:
+        minx, miny, maxx, maxy = (cb[0], cb[1], cb[3], cb[4]) if len(cb) == 6 else cb
+        crosses_antimeridian = minx > maxx
+        if not crosses_antimeridian and (maxx < bbox[0] or minx > bbox[2] or maxy < bbox[1] or miny > bbox[3]):
+            return False
+    if date_from and col.get("end") and col["end"] < date_from:
+        return False
+    if date_to and col.get("start") and col["start"] > date_to:
+        return False
+    return True
+
+
+def search_all(http_factory, jobs, bbox, datetime_range=None, max_items=100, max_cloud=None,
+               progress=None, cancelled=None, workers=8, mapper=None):
+    """Run many (catalog_url, collection_id) searches in parallel.
+    http_factory() makes one http client per worker thread.
+    Returns ({catalog_url: [items]}, [(catalog_url, collection, error)])."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    local = threading.local()
+
+    def one(job):
+        url, cid = job
+        if cancelled and cancelled():
+            return url, cid, [], None
+        if not hasattr(local, "http"):
+            local.http = http_factory()
+        items, errs = search(local.http, url, [cid], bbox, datetime_range, max_items, max_cloud,
+                             cancelled=cancelled)
+        return url, cid, items, (errs[0][1] if errs else None)
+
+    results, errors, done = {}, [], 0
+    if not jobs:
+        return results, errors
+
+    def default_mapper(fn, js, n):
+        with ThreadPoolExecutor(max_workers=max(1, min(n, len(js)))) as ex:
+            futs = {ex.submit(fn, j): j for j in js}
+            for f in as_completed(futs):
+                try:
+                    yield futs[f], f.result(), None
+                except Exception as e:
+                    yield futs[f], None, e
+
+    for job, out, exc in (mapper or default_mapper)(one, jobs, workers):
+        if exc is not None:
+            out = (job[0], job[1], [], str(exc))
+        url, cid, items, err = out
+        done += 1
+        if err:
+            errors.append((url, cid, err))
+        if items:
+            results.setdefault(url, []).extend(items)
+        if progress:
+            progress(done, len(jobs), cid)
+    for url in results:  # newest first within each catalog
+        results[url].sort(key=lambda it: (it.get("properties") or {}).get("datetime") or "", reverse=True)
+    return results, errors
+
+
+# ----------------------------------------------------------------------------- dataset type
+
+_TYPE_RULES = [
+    ("Lidar points", r"point.?cloud|copc|\blaz\b"),
+    ("Elevation", r"\bdem\b|dsm|dtm|elevation|hrdem|cdem|cdsm|nasadem|srtm|alos.?dem|3dep|terrain|-dem-|mrdem"),
+    ("Ground movement", r"(^|[^a-z])disp([^a-z]|$)|displacement|deformation|insar"),
+    ("Land cover", r"land.?cover|landcover|lulc|worldcover|land.?use|wetland"),
+    ("Water", r"water|flood|hydro|jrc-gsw"),
+    ("Aerial photo", r"naip|ortho|aerial|imagery-program|high-resolution-imagery"),
+    ("Radar", r"sentinel-1|\bs1\b|rcm|radarsat|sar\b|\bgrd\b|\brtc\b|alos-palsar|nisar|backscatter"),
+    ("Thermal / climate", r"modis-1[01]|lst|temperature|daymet|era5|climate|precip"),
+    ("Optical imagery", r"sentinel-2|landsat|\bhls|aster|modis|viirs|spot|planet|optical|multispectral"),
+]
+
+
+def dataset_type(item, collection=None):
+    """Short human label for what kind of data an item is."""
+    import re as _re
+    p = item.get("properties") or {}
+    if any(k.startswith("sar:") for k in p):
+        return "Radar"
+    text = " ".join([item.get("collection") or "", (collection or {}).get("title") or "",
+                     " ".join(map(str, (collection or {}).get("keywords") or []))]).lower()
+    for label, pat in _TYPE_RULES:
+        if _re.search(pat, text):
+            return label
+    if "eo:cloud_cover" in p or any(k.startswith("eo:") for k in p):
+        return "Optical imagery"
+    return "Other"

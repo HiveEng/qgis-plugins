@@ -9,19 +9,23 @@ QGIS → Plugins → Manage and Install Plugins → **Install from ZIP**.
 Then click the toolbar icon (or Web → GlobeTrotter). Works on QGIS 3.22 to 3.44 LTR and QGIS 4.x; no extra Python packages.
 
 ## Search tab
-1. **Catalog** – pick a source (Planetary Computer, Earth Search, NRCan Datacube, or one you added).
-2. **Collections** – tick what you want. Type in the filter box (`naip`, `dem`, `lidar`, `sentinel`…).
-3. **Area** – *Draw rectangle* on the map, use the *Map extent*, or the selected features / extent of the
+1. **Area** – *Draw rectangle* on the map, use the *Map extent*, or the selected features / extent of the
    active layer (e.g. a site boundary you imported).
-4. **Dates / cloud / limit**, then **Search**. Results show date, cloud %, pixel size and the file (asset)
-   to use. Sort by any column.
+2. **Dates / cloud / limit**, then **Search**. Every catalog and collection ticked in the Sources tab is
+   searched at once (collections whose coverage can't include your area or dates are skipped). The Search
+   button fills up as it goes.
+3. **Catalog** – tick which catalogs' results to show; each shows how many items it found.
+4. Results show date, collection, **type** (optical, radar, elevation, land cover, aerial photo…),
+   satellite, cloud %, pixel size and the file (asset) to use. Sort by any column.
 5. **Footprints** adds the outlines of all results as a layer.
    **Add to map (stream)** opens the checked rows straight from the archive – nothing is downloaded.
-   **Download checked** saves them.
+   **Download checked** saves them; the button shows the progress.
 
 ### Download options
 - **Output CRS** – reprojects to your project / drawing CRS (e.g. NAD83(CSRS) MTM zone 5 or UTM 20N for
   Nova Scotia). *Keep source CRS* skips reprojection.
+- **Folder** – defaults to a `GlobeTrotter` folder inside the current project's folder (created when
+  needed) and follows the project when you open another one, unless you pick a folder yourself.
 - **Clip to area** – only downloads the pixels inside your area (fast: only the needed parts of the
   Cloud-Optimized GeoTIFF are fetched).
 - **GeoTIFF** – compressed, tiled. Opens directly in QGIS, AutoCAD Map 3D, Civil 3D, Raster Design
@@ -37,7 +41,8 @@ Then click the toolbar icon (or Web → GlobeTrotter). Works on QGIS 3.22 to 3.4
 - Saved locally and **refreshed automatically** in the background when older than the set number of
   days (default 7). **Refresh now** forces it. Collections that are new since the last refresh are **bold**.
 - Search box filters across names, ids, descriptions and keywords for all catalogs at once.
-- Double-click a collection to jump to the Search tab with it ticked.
+- **Tick or untick** catalogs and collections to choose what Search covers (all ticked by default).
+  *Tick shown* / *Untick shown* apply to whatever the search box is showing, e.g. type `landsat` and untick.
 - **Add catalog URL…** for any STAC API; **Discover more catalogs…** lists public STAC APIs from
   stacindex.org to tick and add.
 - **Export list (CSV)** writes the whole list to a spreadsheet.
