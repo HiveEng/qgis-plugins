@@ -151,6 +151,7 @@ pcs = sorted(_os.listdir(_os.path.join(out, "Point_clouds", "Halifax_County_Inla
 print("point clouds:", pcs, [_os.path.getsize(_os.path.join(out, "Point_clouds", "Halifax_County_Inland_2018", f)) for f in pcs])
 fe = QgsVectorLayer(_os.path.join(out, "NRCan_flood_Flood_extents_mapped_from_satellite_2005_now.gpkg"), "fe", "ogr")
 print("flood extents gpkg:", fe.isValid(), fe.featureCount())
+print("nfhdl gpkg:", _os.path.exists(_os.path.join(out, "NRCan_flood_Flood_hazard_map_inventory_NFHDL.gpkg")))
 print("layers on map:", sorted(l.name() for l in QgsProject.instance().mapLayers().values()))
 
 # ---------------- untick categories: only imagery searched

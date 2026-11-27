@@ -20,7 +20,7 @@ assert ev[1]["geometry"]["coordinates"] == [[-66.6, 45.95]] and ev[1]["values"][
 m = parts["maps"][0]["values"]
 assert m["owner"] == "City of Fredericton" and m["availability"] == "Available on request" and m["link"].startswith("https://")
 s = nrcan.flood_summary(parts)
-assert s == "NRCan flood data · 2301 mapped flood extents (2018–2026), 2 historical events, 1 flood hazard map on record", s
+assert s == "NRCan flood data · 2301 mapped flood extents (2018–2026), 2 historical events, 1 flood hazard map on record (NFHDL)", s
 only = nrcan.fetch_flood(NrcanHttp(5), BBOX, wanted=["maps"])
 assert list(only) == ["maps"]
 tiles = nrcan.fetch_pointclouds(NrcanHttp(tiles=3), [-63.62, 44.63, -63.55, 44.67])
@@ -35,7 +35,7 @@ except ImportError:
 app = QgsApplication([], False); app.initQgis()
 from globetrotter import special
 from globetrotter.categories import SPECIAL
-assert SPECIAL["nrcanflood"][0] == "water" and SPECIAL["nrcanpc"][0] == "elevation"
+assert SPECIAL["nrcanflood"][0] == "water" and "NFHDL" in SPECIAL["nrcanflood"][1] and SPECIAL["nrcanpc"][0] == "elevation"
 assert special.applies("nrcanflood", BBOX)[0] and not special.applies("nrcanpc", [2.2, 48.8, 2.4, 48.9])[0]
 p = special.fetch("nrcanflood", NrcanHttp(50), BBOX, {}, "/tmp")
 ls = special.layers(p, {})

@@ -64,7 +64,7 @@ Then click the toolbar icon (or Web → GlobeTrotter). Works on QGIS 3.22 to 3.4
     elevations.
   - **NRCan flood data** – open-water flood extents mapped from satellites by NRCan's Emergency Geomatics
     Service (archive since 2005 plus the current year), historical flood events (dates, cause, evacuations,
-    deaths), and the Canada Flood Map Inventory (where a flood hazard map exists, its owner and how to get
+    deaths), and the Canada Flood Map Inventory – NRCan's published National Flood Hazard Data Layer (NFHDL) – (where a flood hazard map exists, its owner and how to get
     it). Pick which layers.
   - **Lidar point clouds (CanElevation)** – NRCan's tiles covering the area, downloaded as .copc.laz into
     *Point_clouds/<project>* and added to the map (QGIS 3.26+). Untick *Download the point-cloud files* to

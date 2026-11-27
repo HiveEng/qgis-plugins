@@ -1,7 +1,7 @@
 """Natural Resources Canada vector services: flood data and CanElevation lidar point clouds.
 
 Flood (all Open Government Licence – Canada):
-  * Canada Flood Map Inventory (CFM) – outlines of areas with a flood hazard map, who owns it and how to get it.
+  * Canada Flood Map Inventory (CFM), NRCan's published National Flood Hazard Data Layer (NFHDL) – outlines of areas with a flood hazard map, who owns it and how to get it.
       server_serveur/rest/services/NRCan/canada_flood_map_inventory_en/MapServer/0
   * Historical Flood Events (HFE) – documented floods since the 1700s with dates, cause, evacuations, deaths.
       server_serveur/rest/services/NRCan/historical_flood_event_en/MapServer/0
@@ -37,7 +37,7 @@ FLOOD_PARTS = {
         ("event_name", str, "Event"), ("year", str, "Year"), ("start_date", str, "Start"), ("end_date", str, "End"),
         ("season", str, "Season"), ("cause", str, "Cause"), ("evacuation", str, "Evacuations"), ("deaths", str, "Deaths"),
         ("province", str, "Province / territory"), ("summary", str, "Summary"), ("source", str, "Source")]),
-    "maps": ("Flood hazard maps available (inventory)", "MultiPolygon", [
+    "maps": ("Flood hazard map inventory (NFHDL)", "MultiPolygon", [
         ("study_name", str, "Study"), ("study_date", str, "Study date"), ("status", str, "Study status"),
         ("availability", str, "Availability"), ("availability_note", str, "How to get it"),
         ("owner", str, "Data owner"), ("link", str, "Link"), ("province", str, "Province / territory"),
@@ -158,7 +158,7 @@ def flood_summary(parts):
         bits.append(f"{n} historical event{'s' * (n != 1)}")
     if "maps" in parts:
         n = len(parts["maps"])
-        bits.append(f"{n} flood hazard map{'s' * (n != 1)} on record")
+        bits.append(f"{n} flood hazard map{'s' * (n != 1)} on record (NFHDL)")
     return "NRCan flood data · " + ", ".join(bits)
 
 
