@@ -2,6 +2,7 @@
 Only uses osgeo.gdal/osr, which ship with QGIS."""
 import os
 import re
+import urllib.parse
 
 from osgeo import gdal, osr
 
@@ -140,3 +141,49 @@ def raster_info(path):
             "pixel": (gt[1], -gt[5]), "wkt": ds.GetProjection()}
     ds = None
     return info
+
+
+def download_file(url, path, progress=None, cancelled=None, chunk=8 * 1024 * 1024):
+    """Stream any file over HTTP(S) to disk through GDAL (same network settings as the COG reads).
+    Writes to path + '.part' and renames when complete, so a cancelled download leaves no half file."""
+    ext = os.path.splitext(urllib.parse.urlparse(url).path)[1]
+    allowed = gdal.GetConfigOption("CPL_VSIL_CURL_ALLOWED_EXTENSIONS") or ""
+    if ext and allowed:  # the global list (set above for COG reads) would refuse e.g. .laz
+        gdal.SetThreadLocalConfigOption("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", f"{allowed},{ext},{ext.upper()}")
+    gdal.SetThreadLocalConfigOption("CPL_VSIL_CURL_CHUNK_SIZE", str(chunk))
+    gdal.SetThreadLocalConfigOption("VSI_CACHE", "FALSE")
+    src = "/vsicurl/" + url.replace(" ", "%20")
+    try:
+        st = gdal.VSIStatL(src)
+        total = st.size if st else 0
+        f = gdal.VSIFOpenL(src, "rb")
+        if f is None:
+            raise RuntimeError(gdal.GetLastErrorMsg() or "could not open")
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        part, got = path + ".part", 0
+        try:
+            with open(part, "wb") as out:
+                while True:
+                    if cancelled and cancelled():
+                        raise RuntimeError("cancelled")
+                    data = gdal.VSIFReadL(1, chunk, f)
+                    if not data:
+                        break
+                    out.write(data)
+                    got += len(data)
+                    if progress and total:
+                        progress(got / total)
+        finally:
+            gdal.VSIFCloseL(f)
+        if total and got != total:
+            os.remove(part)
+            raise RuntimeError(f"incomplete download ({got} of {total} bytes)")
+        os.replace(part, path)
+        return got
+    except Exception:
+        if os.path.exists(path + ".part"):
+            os.remove(path + ".part")
+        raise
+    finally:
+        for k in ("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", "CPL_VSIL_CURL_CHUNK_SIZE", "VSI_CACHE"):
+            gdal.SetThreadLocalConfigOption(k, None)

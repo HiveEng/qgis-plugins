@@ -14,7 +14,7 @@ from qgis.PyQt.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from . import census, earthdata, nsgi, special
+from . import census, earthdata, nrcan, nsgi, special
 from .categories import CATEGORIES, KEYWORDS, LABEL, SPECIAL, collection_category
 from .net import QgisHttp
 from .widgets import CHECKABLE, CHECKED, CUSTOM_MENU, PARTIAL, STRETCH, TO_CONTENTS, UNCHECKED, USER, _e
@@ -254,30 +254,45 @@ class SourcesTab:
                 lambda _i: (st.__setitem__("shade", self.census_shade.currentData()), self.store.save()))
             form.addRow("Shade by", self.census_shade)
             self._refresh_census_panel()
-        elif key in ("nswater", "nslidar"):
+        elif key in ("nswater", "nslidar", "nrcanflood", "nrcanpc"):
             if key == "nswater":
                 opts = [(k, label) for k, _l, _g, label in nsgi.WATER_LAYERS]
                 attr, default, title = "layers", nsgi.WATER_DEFAULT, "Layers"
                 note = ("Nova Scotia Topographic Database, 1:10,000. Each ticked type is saved as its own "
                         "GeoPackage + CSV. Elevations are CGVD2013.")
-            else:
+            elif key == "nslidar":
                 opts = list(nsgi.PRODUCTS.items())
                 attr, default, title = "products", nsgi.LIDAR_DEFAULT, "Products"
-                note = ("Lists the 1 km point-cloud tiles and 1:10,000 map-sheet rasters covering your area, with "
-                        "year flown, resolution and file name. The files themselves are downloaded one at a time "
-                        "from the province's Elevation Explorer (right-click a result › Open Elevation Explorer).")
-            chosen = set(st.get(attr) or default)
+                note = ("Lists the province's 1 km point-cloud tiles and 1:10,000 map-sheet rasters covering your "
+                        "area, with year flown, resolution and file name. The province's own files are downloaded "
+                        "from its Elevation Explorer (right-click the result). For files GlobeTrotter downloads "
+                        "itself, use HRDEM (NRCan, under Elevation) and CanElevation point clouds.")
+            elif key == "nrcanflood":
+                opts = [(k, v[0]) for k, v in nrcan.FLOOD_PARTS.items()]
+                attr, default, title = "parts", nrcan.FLOOD_DEFAULT, "Layers"
+                note = ("Flood extents are open water mapped from radar and optical satellites by NRCan's Emergency "
+                        "Geomatics Service during floods since 2005. The flood map inventory shows where a flood "
+                        "hazard map exists and who to ask for it; it doesn't contain the flood zones themselves.")
+            else:
+                opts = [("download_files", "Download the point-cloud files (.copc.laz)")]
+                attr, default, title = None, None, "Files"
+                note = ("Each tile is a whole file (often 50–500 MB), saved under Point_clouds/<project> in the "
+                        "output folder. Untick to save only the tile outlines with their download links.")
             grid = QGridLayout()
             for i, (k, label) in enumerate(opts):
                 cb = QCheckBox(label)
-                cb.setChecked(k in chosen)
+                if attr is None:
+                    cb.setChecked(st.get(k, True))
+                    cb.toggled.connect(lambda on, k=k: (st.__setitem__(k, on), self.store.save()))
+                else:
+                    cb.setChecked(k in set(st.get(attr) or default))
 
-                def toggled(on, k=k):
-                    cur = set(st.get(attr) or default)
-                    (cur.add if on else cur.discard)(k)
-                    st[attr] = [o for o, _l in opts if o in cur]
-                    self.store.save()
-                cb.toggled.connect(toggled)
+                    def toggled(on, k=k, attr=attr, default=default, opts=opts):
+                        cur = set(st.get(attr) or default)
+                        (cur.add if on else cur.discard)(k)
+                        st[attr] = [o for o, _l in opts if o in cur]
+                        self.store.save()
+                    cb.toggled.connect(toggled)
                 grid.addWidget(cb, i // 2, i % 2)
             form.addRow(title, grid)
             n = QLabel(note)

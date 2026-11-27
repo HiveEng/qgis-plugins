@@ -13,12 +13,23 @@ from fake import FakeHttp
 from census_fake import CensusHttp, chsp_zip
 from property_fake import PropertyHttp
 from nsgi_fake import NsgiHttp
+from nrcan_fake import NrcanHttp
+import functools, http.server, threading
+_pc = tempfile.mkdtemp()
+_d = _os.path.join(_pc, "pointclouds_nuagespoints/HC/Halifax_County_Inland_2018")
+_os.makedirs(_d)
+for _i in range(3):
+    open(_os.path.join(_d, f"CF1114{_i}_2018_PointCloud_CGVD2013.copc.laz"), "wb").write(_os.urandom(300000 + _i))
+_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 8766), functools.partial(http.server.SimpleHTTPRequestHandler, directory=_pc))
+_srv.RequestHandlerClass.log_message = lambda *a: None
+threading.Thread(target=_srv.serve_forever, daemon=True).start()
 import globetrotter.dock as dockmod
 import globetrotter.tab_search as searchmod
 import globetrotter.tab_sources as sourcesmod
 from globetrotter.widgets import CHECKED, UNCHECKED, USER
 
 S, C, P, N = FakeHttp(), CensusHttp(n=40), PropertyHttp(nb=300, ns=25), NsgiHttp(wet_lines=50)
+R = NrcanHttp(extents=12, tiles=3)
 
 
 class Mixed:  # routes each request to the right fake service
@@ -29,6 +40,8 @@ class Mixed:  # routes each request to the right fake service
             return P.get_json(url)
         if "nsgiwa" in url:
             return N.get_json(url)
+        if "maps-cartes.services.geo.ca" in url:
+            return R.get_json(url)
         return S.get_json(url)
 
     def post_json(self, url, body): return S.post_json(url, body)
@@ -134,6 +147,10 @@ w = QgsVectorLayer(_os.path.join(out, "NS_water_Rivers_streams_shoreline.gpkg"),
 print("ns water gpkg:", w.isValid(), w.featureCount(), w.crs().authid())
 li = QgsVectorLayer(_os.path.join(out, "NS_lidar_tiles_DataLocator_index.gpkg"), "li", "ogr")
 print("ns lidar gpkg:", li.isValid(), sorted({f["product_code"] for f in li.getFeatures()}))
+pcs = sorted(_os.listdir(_os.path.join(out, "Point_clouds", "Halifax_County_Inland_2018")))
+print("point clouds:", pcs, [_os.path.getsize(_os.path.join(out, "Point_clouds", "Halifax_County_Inland_2018", f)) for f in pcs])
+fe = QgsVectorLayer(_os.path.join(out, "NRCan_flood_Flood_extents_mapped_from_satellite_2005_now.gpkg"), "fe", "ogr")
+print("flood extents gpkg:", fe.isValid(), fe.featureCount())
 print("layers on map:", sorted(l.name() for l in QgsProject.instance().mapLayers().values()))
 
 # ---------------- untick categories: only imagery searched

@@ -671,6 +671,18 @@ class SearchTab:
             return export.build_rgb_vrt(hrefs, os.path.join(tmpdir, export.safe_name(item["id"]) + "_rgb.vrt"))
         return export.vsi(hrefs[0])
 
+    @staticmethod
+    def _add_pointcloud(path):
+        """Show a downloaded point cloud (COPC is read natively from QGIS 3.26; older versions skip it)."""
+        try:
+            from qgis.core import QgsPointCloudLayer
+        except ImportError:
+            return
+        provider = "copc" if path.lower().endswith(".copc.laz") else "pdal"
+        lyr = QgsPointCloudLayer(path, os.path.basename(path), provider)
+        if lyr.isValid():
+            QgsProject.instance().addMapLayer(lyr)
+
     # ====================================================================== right-click menu
     def _results_menu(self, pos):
         it = self.results.itemAt(pos)
@@ -836,7 +848,14 @@ class SearchTab:
                     g.setRenderer(lyr.renderer().clone())
                     g.setOpacity(lyr.opacity())
                     QgsProject.instance().addMapLayer(g)
-        if not imgs:
+        whole = [(u, os.path.join(out_dir, rel)) for key in sp
+                 for u, rel in special.files(self.special_results[key], self.special_settings_used.get(key, {}))]
+        whole = [(u, p) for u, p in whole if not os.path.exists(p)]  # already downloaded earlier
+        if len(whole) > 25 and QMessageBox.question(
+                self, "Point clouds", f"Download {len(whole)} point-cloud files? Each is often 50–500 MB. "
+                "(Untick 'Download the point-cloud files' in Sources to save just the tile outlines.)") != YES:
+            whole = []
+        if not imgs and not whole:
             self.set_status(f"Saved {len(saved)} file(s) to {out_dir}.")
             return
 
@@ -854,7 +873,7 @@ class SearchTab:
 
         def work(task):
             done_files, errors = [], []
-            n = len(imgs)
+            n = len(imgs) + len(whole)
             for i, (url, item, key) in enumerate(imgs):
                 if task.isCanceled():
                     break
@@ -874,6 +893,17 @@ class SearchTab:
                 except Exception as e:
                     errors.append(f"{item['id']}: {e}")
                 task.setProgress(100 * (i + 1) / n)
+            for j, (u, path) in enumerate(whole):
+                if task.isCanceled():
+                    break
+                i = len(imgs) + j
+                try:
+                    export.download_file(u, path, progress=lambda f, i=i: task.setProgress(100 * (i + f) / n),
+                                         cancelled=task.isCanceled)
+                    done_files.append(path)
+                except Exception as e:
+                    errors.append(f"{os.path.basename(path)}: {e}")
+                task.setProgress(100 * (i + 1) / n)
             return done_files, errors
 
         def done(ok, result, err):
@@ -883,6 +913,9 @@ class SearchTab:
             files, errors = result
             if self.add_dl.isChecked():
                 for f in files:
+                    if f.lower().endswith((".laz", ".las")):
+                        self._add_pointcloud(f)
+                        continue
                     lyr = QgsRasterLayer(f, os.path.basename(f), "gdal")
                     if lyr.isValid():
                         QgsProject.instance().addMapLayer(lyr)
@@ -894,6 +927,6 @@ class SearchTab:
                     QgsMessageLog.logMessage(e, "GlobeTrotter")
             self.set_status(msg)
 
-        n_items = len(imgs)
+        n_items = len(imgs) + len(whole)
         self._start("GlobeTrotter: download", work, done, self.dl_btn,
                     lambda p: f"Downloading {min(n_items, int(p / 100 * n_items) + 1)} of {n_items}… {p:.0f}%")

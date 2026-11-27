@@ -48,7 +48,7 @@ DEFAULT_CATALOGS = [
 STAC_INDEX_URL = "https://stacindex.org/api/catalogs"
 
 # Asset keys, best first, when picking what to show / download.
-ASSET_PREFERENCE = ["visual", "image", "rendered_tif", "data", "dem", "dsm", "dtm", "map", "B04", "red"]
+ASSET_PREFERENCE = ["visual", "image", "rendered_tif", "data", "dem", "dtm", "dsm", "map", "B04", "red"]
 RGB_KEYS = [("red", "green", "blue"), ("B04", "B03", "B02"), ("b04", "b03", "b02")]
 RGB_PSEUDO = "RGB composite"
 

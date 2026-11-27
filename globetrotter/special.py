@@ -10,7 +10,7 @@ import os
 from osgeo import ogr
 from qgis.core import QgsFeature, QgsGeometry, QgsVectorLayer
 
-from . import census, chsp, nsgi
+from . import census, chsp, nrcan, nsgi
 from . import property as property_data
 from .categories import SPECIAL
 from .widgets import field, shade
@@ -26,12 +26,14 @@ SHADE_OPTIONS = {
            ("Average change per year %", "change_per_year_pct")],
     "nswater": [],
     "nslidar": [],
+    "nrcanflood": [],
+    "nrcanpc": [],
 }
 
 
 def applies(key, bbox):
     inside_canada = not (bbox[2] < CANADA[0] or bbox[0] > CANADA[2] or bbox[3] < CANADA[1] or bbox[1] > CANADA[3])
-    if key in ("census", "chsp"):
+    if key in ("census", "chsp", "nrcanflood", "nrcanpc"):
         return inside_canada, "" if inside_canada else "outside Canada"
     prov = property_data.provinces_for(bbox)
     want = "NB" if key == "nb" else "NS"  # ns, nswater, nslidar
@@ -80,6 +82,13 @@ def fetch(key, http, bbox, settings, cache_dir, cancelled=None, progress=None, l
         kinds = sum(1 for v in parts.values() if v)
         return {"key": key, "count": n, "parts": parts,
                 "summary": f"NS topographic water (1:10,000) · {n:,} features in {kinds} layer{'s' * (kinds != 1)}"}
+    if key == "nrcanflood":
+        parts = nrcan.fetch_flood(http, bbox, settings.get("parts"), cancelled=cancelled, progress=progress)
+        return {"key": key, "count": sum(len(v) for v in parts.values()), "parts": parts,
+                "summary": nrcan.flood_summary(parts)}
+    if key == "nrcanpc":
+        tiles = nrcan.fetch_pointclouds(http, bbox, cancelled=cancelled)
+        return {"key": key, "count": len(tiles), "tiles": tiles, "summary": nrcan.pointcloud_summary(tiles)}
     if key == "nslidar":
         res = nsgi.fetch_lidar(http, bbox, settings.get("products"), cancelled=cancelled)
         res.update(key=key, count=len(res["rows"]), summary=nsgi.lidar_summary(res))
@@ -144,7 +153,52 @@ def layers(payload, settings):
             _water_style(lyr, k)
             out.append(lyr)
         return out
+    if key == "nrcanflood":
+        out = []
+        for k, (label, gtype, fields) in nrcan.FLOOD_PARTS.items():
+            feats = payload["parts"].get(k)
+            if not feats:
+                continue
+            lyr, pr = _make(gtype, f"NRCan flood – {label}", fields, nrcan.FLOOD_ATTRIBUTION)
+            qf = []
+            for f in feats:
+                q = QgsFeature(lyr.fields())
+                g = _geom(f["geometry"])
+                g.convertToMultiType()
+                q.setGeometry(g)
+                q.setAttributes([f["values"].get(n) for n, _t, _a in fields])
+                qf.append(q)
+            pr.addFeatures(qf)
+            lyr.updateExtents()
+            _flood_style(lyr, k)
+            out.append(lyr)
+        return out
     return [layer(payload, settings)]
+
+
+def files(payload, settings):
+    """[(url, relative path)] of whole files a source downloads alongside its layer (point clouds)."""
+    if payload["key"] == "nrcanpc" and settings.get("download_files", True):
+        return [(t["values"]["url"], os.path.join("Point_clouds", export_safe(t["values"]["project"]),
+                                                  t["values"]["file_name"])) for t in payload["tiles"]]
+    return []
+
+
+def export_safe(s):
+    from .export import safe_name
+    return safe_name(s) or "lidar"
+
+
+def _flood_style(lyr, key):
+    from qgis.core import QgsFillSymbol, QgsMarkerSymbol
+    if key == "extents":
+        sym = QgsFillSymbol.createSimple({"color": "0,90,200,110", "outline_color": "0,60,160,255", "outline_width": "0.2"})
+    elif key == "maps":
+        sym = QgsFillSymbol.createSimple({"color": "255,255,255,0", "outline_color": "200,0,120,255",
+                                          "outline_width": "0.6", "outline_style": "dash"})
+    else:
+        sym = QgsMarkerSymbol.createSimple({"name": "triangle", "color": "230,60,30,255", "size": "3"})
+    lyr.renderer().setSymbol(sym)
 
 
 def _water_style(lyr, key):
@@ -257,7 +311,23 @@ def layer(payload, settings):
         lyr.updateExtents()
         _lidar_style(lyr)
         return lyr
-    elif key == "nswater":
+    elif key == "nrcanpc":
+        lyr, pr = _make("MultiPolygon", "Lidar point cloud tiles (CanElevation)", nrcan.PC_FIELDS, nrcan.PC_ATTRIBUTION)
+        feats = []
+        for t in payload["tiles"]:
+            q = QgsFeature(lyr.fields())
+            g = _geom(t["geometry"])
+            g.convertToMultiType()
+            q.setGeometry(g)
+            q.setAttributes([t["values"].get(n) for n, _t, _a in nrcan.PC_FIELDS])
+            feats.append(q)
+        pr.addFeatures(feats)
+        lyr.updateExtents()
+        from qgis.core import QgsFillSymbol
+        lyr.renderer().setSymbol(QgsFillSymbol.createSimple(
+            {"color": "228,26,28,20", "outline_color": "228,26,28,220", "outline_width": "0.3"}))
+        return lyr
+    elif key in ("nswater", "nrcanflood"):
         return layers(payload, settings)[0]
     else:
         raise KeyError(key)

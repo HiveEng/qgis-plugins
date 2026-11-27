@@ -103,7 +103,9 @@ def write_vector(lyr, path, driver, out_crs=None):
     if driver == "DXF":
         opts.skipAttributeCreation = True
     if driver == "CSV" and lyr.geometryType() == POINT_GEOM:
-        opts.layerOptions = ["GEOMETRY=AS_XY"]
+        from qgis.core import QgsWkbTypes
+        # Single points as X/Y columns; multi-points (e.g. flood events at several places) as WKT text.
+        opts.layerOptions = ["GEOMETRY=AS_WKT" if QgsWkbTypes.isMultiType(lyr.wkbType()) else "GEOMETRY=AS_XY"]
     if driver != "CSV" and out_crs is not None and out_crs.isValid():
         opts.ct = QgsCoordinateTransform(lyr.crs(), out_crs, QgsProject.instance())
     res = QgsVectorFileWriter.writeAsVectorFormatV3(lyr, path, QgsProject.instance().transformContext(), opts)

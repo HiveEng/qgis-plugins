@@ -26,6 +26,8 @@ KEYWORDS = {"census": "census population density dwellings income statcan statis
             "nb": "property assessment parcel sale tax new brunswick geonb",
             "ns": "property assessment history nova scotia pvsc datazone",
             "nswater": "water hydrography river stream lake wetland coast shoreline dam wharf nova scotia nstdb topographic nsgi",
+            "nrcanflood": "flood flooding floodplain hazard map inventory historical events extent emergency egs nrcan",
+            "nrcanpc": "lidar point cloud laz copc canelevation elevation nrcan",
             "nslidar": "lidar elevation dem dsm terrain point cloud laz hillshade canopy nova scotia datalocator nsgi"}
 
 # Sources that aren't STAC catalogs. key -> (category, name, publisher, coverage, unit)
@@ -38,6 +40,10 @@ SPECIAL = {
     "ns": ("property", "NS assessment history – 5 years", "PVSC datazONE", "last 5 tax years · NS", "account"),
     "nswater": ("water", "NS topographic water – rivers, lakes, wetlands, dams (1:10,000)",
                 "Nova Scotia Geomatics Centre (NSTDB)", "current · NS", "feature"),
+    "nrcanflood": ("water", "NRCan flood data – mapped flood extents, historical events, flood map inventory",
+                   "Natural Resources Canada", "2005–now · Canada", "feature"),
+    "nrcanpc": ("elevation", "Lidar point clouds – CanElevation (download .copc.laz)", "Natural Resources Canada",
+                "by lidar project · Canada", "tile"),
     "nslidar": ("elevation", "NS lidar tiles – DEM, DSM, point cloud (index)",
                 "Nova Scotia DataLocator Elevation Explorer", "2007–present · NS", "1 km / 10K tile"),
 }

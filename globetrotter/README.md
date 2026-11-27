@@ -62,6 +62,14 @@ Then click the toolbar icon (or Web → GlobeTrotter). Works on QGIS 3.22 to 3.4
     lakes, river and coastal water areas and wetlands; dams, wharves, locks and breakwaters; rapids; rocks
     and falls. Pick which types; each is saved as its own GeoPackage + CSV, with names and CGVD2013
     elevations.
+  - **NRCan flood data** – open-water flood extents mapped from satellites by NRCan's Emergency Geomatics
+    Service (archive since 2005 plus the current year), historical flood events (dates, cause, evacuations,
+    deaths), and the Canada Flood Map Inventory (where a flood hazard map exists, its owner and how to get
+    it). Pick which layers.
+  - **Lidar point clouds (CanElevation)** – NRCan's tiles covering the area, downloaded as .copc.laz into
+    *Point_clouds/<project>* and added to the map (QGIS 3.26+). Untick *Download the point-cloud files* to
+    save only the tile outlines with their links. Bare-earth and surface DEMs from the same lidar are the
+    HRDEM results under Elevation (NRCan Datacube).
   - **NS lidar tiles** – the province's DataLocator Elevation Explorer index: 1 km point-cloud (LAZ) tiles
     and 1:10,000 map-sheet rasters (bare-earth DEM, DSM, hillshade, canopy height, intensity, slope,
     aspect) covering the area, with project, year flown, resolution, vertical datum and file name. The files
