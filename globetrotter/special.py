@@ -1,4 +1,5 @@
-"""The non-STAC sources: Census 2021, CHSP median assessment, NB parcels, NS assessment history.
+"""The non-STAC sources: Census 2021, CHSP median assessment, NB parcels, NS assessment history,
+NS topographic water features and the NS lidar tile index.
 
 Each has: applies(bbox) -> (bool, why_not), fetch(...) -> payload (worker thread, no Qt widgets),
 and layer(payload, settings) -> QgsVectorLayer (main thread).
@@ -9,7 +10,7 @@ import os
 from osgeo import ogr
 from qgis.core import QgsFeature, QgsGeometry, QgsVectorLayer
 
-from . import census, chsp
+from . import census, chsp, nsgi
 from . import property as property_data
 from .categories import SPECIAL
 from .widgets import field, shade
@@ -23,6 +24,8 @@ SHADE_OPTIONS = {
            ("Last sale price", "last_sale_price"), ("Tax levy change %", "tax_change_pct")],
     "ns": [("Assessed value", "assessed_value"), ("Change %, first to latest year", "change_pct"),
            ("Average change per year %", "change_per_year_pct")],
+    "nswater": [],
+    "nslidar": [],
 }
 
 
@@ -31,7 +34,7 @@ def applies(key, bbox):
     if key in ("census", "chsp"):
         return inside_canada, "" if inside_canada else "outside Canada"
     prov = property_data.provinces_for(bbox)
-    want = "NB" if key == "nb" else "NS"
+    want = "NB" if key == "nb" else "NS"  # ns, nswater, nslidar
     return want in prov, "" if want in prov else f"not in {'New Brunswick' if want == 'NB' else 'Nova Scotia'}"
 
 
@@ -71,6 +74,16 @@ def fetch(key, http, bbox, settings, cache_dir, cancelled=None, progress=None, l
         span = f" · {yrs[0]}–{yrs[-1]}" if yrs else ""
         return {"key": key, "count": len(recs), "records": recs,
                 "summary": f"NS assessment history · {len(recs):,} accounts{span}"}
+    if key == "nswater":
+        parts = nsgi.fetch_water(http, bbox, settings.get("layers"), cancelled=cancelled, progress=progress)
+        n = sum(len(v) for v in parts.values())
+        kinds = sum(1 for v in parts.values() if v)
+        return {"key": key, "count": n, "parts": parts,
+                "summary": f"NS topographic water (1:10,000) · {n:,} features in {kinds} layer{'s' * (kinds != 1)}"}
+    if key == "nslidar":
+        res = nsgi.fetch_lidar(http, bbox, settings.get("products"), cancelled=cancelled)
+        res.update(key=key, count=len(res["rows"]), summary=nsgi.lidar_summary(res))
+        return res
     raise KeyError(key)
 
 
@@ -105,6 +118,53 @@ def census_fields(codes):
 
 def census_shade_options(codes):
     return [(name, f) for _c, f, name in census_fields(codes)]
+
+
+def layers(payload, settings):
+    """All map layers for a payload (most sources give one; NS water gives one per feature type)."""
+    key = payload["key"]
+    if key == "nswater":
+        out = []
+        for k, _lid, gtype, label in nsgi.WATER_LAYERS:
+            feats = payload["parts"].get(k)
+            if not feats:
+                continue  # not asked for, or nothing of that type in the area
+            lyr, pr = _make(gtype, f"NS water – {label}", nsgi.WATER_FIELDS, nsgi.WATER_ATTRIBUTION)
+            qf = []
+            for f in feats:
+                q = QgsFeature(lyr.fields())
+                g = _geom(f["geometry"])
+                if gtype.startswith("Multi"):
+                    g.convertToMultiType()
+                q.setGeometry(g)
+                q.setAttributes([f["values"].get(n) for n, _t, _a in nsgi.WATER_FIELDS])
+                qf.append(q)
+            pr.addFeatures(qf)
+            lyr.updateExtents()
+            _water_style(lyr, k)
+            out.append(lyr)
+        return out
+    return [layer(payload, settings)]
+
+
+def _water_style(lyr, key):
+    from qgis.core import QgsFillSymbol, QgsLineSymbol, QgsMarkerSymbol
+    if key == "wet_lines":
+        sym = QgsLineSymbol.createSimple({"color": "31,120,180,255", "width": "0.4"})
+    elif key == "dry_lines":
+        sym = QgsLineSymbol.createSimple({"color": "90,90,90,255", "width": "0.6"})
+    elif key == "wet_polys":
+        sym = QgsFillSymbol.createSimple({"color": "166,206,227,160", "outline_color": "31,120,180,255",
+                                          "outline_width": "0.2"})
+    elif key == "rapids":
+        sym = QgsFillSymbol.createSimple({"color": "255,255,255,0", "outline_color": "31,120,180,255",
+                                          "style": "dense5"})
+    elif key == "dry_polys":
+        sym = QgsFillSymbol.createSimple({"color": "150,150,150,180", "outline_color": "70,70,70,255",
+                                          "outline_width": "0.2"})
+    else:
+        sym = QgsMarkerSymbol.createSimple({"name": "circle", "color": "31,120,180,255", "size": "1.6"})
+    lyr.renderer().setSymbol(sym)
 
 
 def layer(payload, settings):
@@ -183,12 +243,42 @@ def layer(payload, settings):
         pr.addFeatures(feats)
         sh = sh or "assessed_value"
         ramp = "RdYlGn" if "change" in sh else "Blues"
+    elif key == "nslidar":
+        lyr, pr = _make("MultiPolygon", "NS lidar tiles – DataLocator index", nsgi.LIDAR_FIELDS, nsgi.LIDAR_ATTRIBUTION)
+        feats = []
+        for r in payload["rows"]:
+            q = QgsFeature(lyr.fields())
+            g = _geom(r["geometry"])
+            g.convertToMultiType()
+            q.setGeometry(g)
+            q.setAttributes([r["values"].get(n) for n, _t, _a in nsgi.LIDAR_FIELDS])
+            feats.append(q)
+        pr.addFeatures(feats)
+        lyr.updateExtents()
+        _lidar_style(lyr)
+        return lyr
+    elif key == "nswater":
+        return layers(payload, settings)[0]
     else:
         raise KeyError(key)
     lyr.updateExtents()
     if sh:
         shade(lyr, sh, ramp)
     return lyr
+
+
+def _lidar_style(lyr):
+    from qgis.core import QgsCategorizedSymbolRenderer, QgsFillSymbol, QgsRendererCategory
+    colours = {"LAZ": "228,26,28", "DEM": "55,126,184", "DSM": "77,175,74", "HILL": "152,78,163",
+               "CHM": "255,127,0", "INT": "166,86,40", "RAW_DEM": "102,166,206", "SLP": "247,129,191", "ASP": "153,153,153"}
+    idx = lyr.fields().indexOf("product_code")
+    cats = []
+    for code in sorted({f[idx] for f in lyr.getFeatures()}):
+        c = colours.get(code, "120,120,120")
+        sym = QgsFillSymbol.createSimple({"color": c + ",25", "outline_color": c + ",220", "outline_width": "0.3"})
+        cats.append(QgsRendererCategory(code, sym, nsgi.PRODUCTS.get(code, code)))
+    if cats:
+        lyr.setRenderer(QgsCategorizedSymbolRenderer("product_code", cats))
 
 
 def default_name(key):

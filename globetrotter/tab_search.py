@@ -10,14 +10,14 @@ from qgis.core import (
     QgsSettings, QgsVectorLayer,
 )
 from qgis.gui import QgsFileWidget, QgsProjectionSelectionWidget
-from qgis.PyQt.QtCore import QDate
-from qgis.PyQt.QtGui import QColor, QFont
+from qgis.PyQt.QtCore import QDate, QUrl
+from qgis.PyQt.QtGui import QColor, QDesktopServices, QFont
 from qgis.PyQt.QtWidgets import (
     QCheckBox, QComboBox, QDateEdit, QFormLayout, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox,
     QPushButton, QSpinBox, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from . import earthdata, export, satellites, special, stac
+from . import earthdata, export, nsgi, satellites, special, stac
 from .categories import CATEGORIES, LABEL, SPECIAL, item_category
 from .net import QgisHttp, qt_map
 from .widgets import (CHECKABLE, CHECKED, CUSTOM_MENU, DIR_MODE, EXTENDED, INTERACTIVE, PARTIAL, SETTINGS, STRETCH,
@@ -27,7 +27,7 @@ RCOLS = ["Name", "Date", "Cloud", "Pixel", "Satellite", "Source", "File"]
 R_NAME, R_DATE, R_CLOUD, R_GSD, R_SAT, R_SRC, R_FILE = range(len(RCOLS))
 SHOW_FIRST = 3  # scenes shown per collection before "Show N more"
 YES = _e(QMessageBox, "Yes", "StandardButton.Yes")
-GEAR = {"people", "property"}  # categories with settings on the Sources tab
+GEAR = {"people", "property", "water", "elevation"}  # categories with settings on the Sources tab
 
 
 def short_catalog(cat):
@@ -355,7 +355,7 @@ class SearchTab:
             self._build_results()
             n_items = sum(len(e["entries"]) for e in self._groups.values())
             msg = (f"{n_items} scenes/tiles in {len(self._groups)} collections"
-                   + (f" + {len(payloads)} census/property dataset(s)" if payloads else "")
+                   + (f" + {len(payloads)} data service result(s)" if payloads else "")
                    + f", from {n_jobs} collections searched.")
             from qgis.core import QgsMessageLog
             if errors:
@@ -697,6 +697,8 @@ class SearchTab:
         else:
             key = it.data(0, USER)[1]
             acts[m.addAction("Add to map")] = lambda: self._stream([it])
+            if key == "nslidar":
+                acts[m.addAction("Open Elevation Explorer")] = lambda: QDesktopServices.openUrl(QUrl(nsgi.EXPLORER))
             acts[m.addAction("Settings…")] = lambda: self.open_category(SPECIAL[key][0])
         chosen = m.exec(self.results.viewport().mapToGlobal(pos))
         if chosen in acts:
@@ -758,11 +760,14 @@ class SearchTab:
 
     def _stream(self, rows):
         imgs, sp = self._chosen(rows)
+        n_sp = 0
         for key in sp:
-            QgsProject.instance().addMapLayer(special.layer(self.special_results[key], self.special_settings_used.get(key, {})))
+            for lyr in special.layers(self.special_results[key], self.special_settings_used.get(key, {})):
+                QgsProject.instance().addMapLayer(lyr)
+                n_sp += 1
         if not imgs:
             if sp:
-                self.set_status(f"Added {len(sp)} census/property layer(s) to the map (not saved; Download saves them).")
+                self.set_status(f"Added {n_sp} data layer(s) to the map (not saved; Download saves them).")
             return
         tmpdir = tempfile.mkdtemp(prefix="globetrotter_")
 
@@ -783,7 +788,7 @@ class SearchTab:
                 lyr = QgsRasterLayer(path, name, "gdal")
                 if lyr.isValid():
                     QgsProject.instance().addMapLayer(lyr)
-            self.set_status(f"Added {len(layers) + len(sp)} layer(s), streamed from the archive. "
+            self.set_status(f"Added {len(layers) + n_sp} layer(s), streamed from the archive. "
                             "Planetary Computer links expire after about an hour; download to keep.")
 
         self._start("GlobeTrotter: open layers", work, done, self.dl_btn, lambda p: f"Opening layers… {p:.0f}%")
@@ -815,8 +820,8 @@ class SearchTab:
 
         # Census / property: build and save on this thread (memory layers), GeoPackage + CSV.
         saved = []
-        for key in sp:
-            lyr = special.layer(self.special_results[key], self.special_settings_used.get(key, {}))
+        for lyr in [l for key in sp for l in special.layers(self.special_results[key],
+                                                              self.special_settings_used.get(key, {}))]:
             base = os.path.join(out_dir, export.safe_name(lyr.name()))
             for ext, drv in ((".gpkg", "GPKG"), (".csv", "CSV")):
                 ok, msg = write_vector(lyr, base + ext, drv, out_crs)

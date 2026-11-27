@@ -12,12 +12,13 @@ import fake
 from fake import FakeHttp
 from census_fake import CensusHttp, chsp_zip
 from property_fake import PropertyHttp
+from nsgi_fake import NsgiHttp
 import globetrotter.dock as dockmod
 import globetrotter.tab_search as searchmod
 import globetrotter.tab_sources as sourcesmod
 from globetrotter.widgets import CHECKED, UNCHECKED, USER
 
-S, C, P = FakeHttp(), CensusHttp(n=40), PropertyHttp(nb=300, ns=25)
+S, C, P, N = FakeHttp(), CensusHttp(n=40), PropertyHttp(nb=300, ns=25), NsgiHttp(wet_lines=50)
 
 
 class Mixed:  # routes each request to the right fake service
@@ -26,6 +27,8 @@ class Mixed:  # routes each request to the right fake service
             return C.get_json(url)
         if "GeoNB" in url or "thedatazone" in url:
             return P.get_json(url)
+        if "nsgiwa" in url:
+            return N.get_json(url)
         return S.get_json(url)
 
     def post_json(self, url, body): return S.post_json(url, body)
@@ -127,6 +130,10 @@ g = QgsVectorLayer(_os.path.join(out, "Census_2021_Dissemination_areas.gpkg"), "
 print("census gpkg:", g.featureCount(), g.crs().authid(), [f.name() for f in g.fields()][:6])
 c = QgsVectorLayer(_os.path.join(out, "Median_assessed_value_by_municipality_CHSP.gpkg"), "c", "ogr")
 print("chsp gpkg:", [(f["name"], f["median_latest"], f["change_pct"]) for f in c.getFeatures()])
+w = QgsVectorLayer(_os.path.join(out, "NS_water_Rivers_streams_shoreline.gpkg"), "w", "ogr")
+print("ns water gpkg:", w.isValid(), w.featureCount(), w.crs().authid())
+li = QgsVectorLayer(_os.path.join(out, "NS_lidar_tiles_DataLocator_index.gpkg"), "li", "ogr")
+print("ns lidar gpkg:", li.isValid(), sorted({f["product_code"] for f in li.getFeatures()}))
 print("layers on map:", sorted(l.name() for l in QgsProject.instance().mapLayers().values()))
 
 # ---------------- untick categories: only imagery searched
@@ -152,5 +159,9 @@ more = kids[-1]
 print("before:", sum(not k.isHidden() for k in kids[:-1]), "shown |", more.text(0), "| hidden:", more.isHidden())
 d._results_clicked(more, 0)
 print("after:", sum(not k.isHidden() for k in kids[:-1]), "shown | more hidden:", more.isHidden())
+for k in ("nswater", "nslidar"):
+    w = d._special_panel(k); boxes = w.findChildren(sourcesmod.QCheckBox)
+    boxes[-1].setChecked(not boxes[-1].isChecked())
+    print(k, "panel:", len(boxes), "options, saved:", d.store.special_settings(k))
 d.unload(); print("unload ok")
 app.exitQgis()

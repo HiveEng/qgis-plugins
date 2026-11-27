@@ -9,12 +9,12 @@ import time
 
 from qgis.PyQt.QtGui import QFont
 from qgis.PyQt.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QSpinBox, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from . import census, earthdata, special
+from . import census, earthdata, nsgi, special
 from .categories import CATEGORIES, KEYWORDS, LABEL, SPECIAL, collection_category
 from .net import QgisHttp
 from .widgets import CHECKABLE, CHECKED, CUSTOM_MENU, PARTIAL, STRETCH, TO_CONTENTS, UNCHECKED, USER, _e
@@ -254,6 +254,36 @@ class SourcesTab:
                 lambda _i: (st.__setitem__("shade", self.census_shade.currentData()), self.store.save()))
             form.addRow("Shade by", self.census_shade)
             self._refresh_census_panel()
+        elif key in ("nswater", "nslidar"):
+            if key == "nswater":
+                opts = [(k, label) for k, _l, _g, label in nsgi.WATER_LAYERS]
+                attr, default, title = "layers", nsgi.WATER_DEFAULT, "Layers"
+                note = ("Nova Scotia Topographic Database, 1:10,000. Each ticked type is saved as its own "
+                        "GeoPackage + CSV. Elevations are CGVD2013.")
+            else:
+                opts = list(nsgi.PRODUCTS.items())
+                attr, default, title = "products", nsgi.LIDAR_DEFAULT, "Products"
+                note = ("Lists the 1 km point-cloud tiles and 1:10,000 map-sheet rasters covering your area, with "
+                        "year flown, resolution and file name. The files themselves are downloaded one at a time "
+                        "from the province's Elevation Explorer (right-click a result › Open Elevation Explorer).")
+            chosen = set(st.get(attr) or default)
+            grid = QGridLayout()
+            for i, (k, label) in enumerate(opts):
+                cb = QCheckBox(label)
+                cb.setChecked(k in chosen)
+
+                def toggled(on, k=k):
+                    cur = set(st.get(attr) or default)
+                    (cur.add if on else cur.discard)(k)
+                    st[attr] = [o for o, _l in opts if o in cur]
+                    self.store.save()
+                cb.toggled.connect(toggled)
+                grid.addWidget(cb, i // 2, i % 2)
+            form.addRow(title, grid)
+            n = QLabel(note)
+            n.setWordWrap(True)
+            n.setStyleSheet("color: gray")
+            form.addRow(n)
         else:
             combo = QComboBox()
             for label, fld in special.SHADE_OPTIONS[key]:

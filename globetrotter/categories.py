@@ -24,7 +24,9 @@ _TYPE_TO_CAT = {
 KEYWORDS = {"census": "census population density dwellings income statcan statistics canada",
             "chsp": "property assessment median value municipality housing chsp statcan statistics canada",
             "nb": "property assessment parcel sale tax new brunswick geonb",
-            "ns": "property assessment history nova scotia pvsc datazone"}
+            "ns": "property assessment history nova scotia pvsc datazone",
+            "nswater": "water hydrography river stream lake wetland coast shoreline dam wharf nova scotia nstdb topographic nsgi",
+            "nslidar": "lidar elevation dem dsm terrain point cloud laz hillshade canopy nova scotia datalocator nsgi"}
 
 # Sources that aren't STAC catalogs. key -> (category, name, publisher, coverage, unit)
 SPECIAL = {
@@ -34,6 +36,10 @@ SPECIAL = {
     "nb": ("property", "NB assessment parcels – value, last sale, tax", "GeoNB (Service New Brunswick)",
            "current · NB", "parcel"),
     "ns": ("property", "NS assessment history – 5 years", "PVSC datazONE", "last 5 tax years · NS", "account"),
+    "nswater": ("water", "NS topographic water – rivers, lakes, wetlands, dams (1:10,000)",
+                "Nova Scotia Geomatics Centre (NSTDB)", "current · NS", "feature"),
+    "nslidar": ("elevation", "NS lidar tiles – DEM, DSM, point cloud (index)",
+                "Nova Scotia DataLocator Elevation Explorer", "2007–present · NS", "1 km / 10K tile"),
 }
 
 

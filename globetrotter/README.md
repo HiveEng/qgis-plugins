@@ -58,6 +58,15 @@ Then click the toolbar icon (or Web → GlobeTrotter). Works on QGIS 3.22 to 3.4
     m², last sale price and date, tax levy and change (GeoNB).
   - **NS assessment history** – every account as a point: assessed value for the last five tax years,
     taxable (capped) value, % change (PVSC datazONE). No sale prices: PVSC releases bulk sales on request.
+  - **NS topographic water** – Nova Scotia Topographic Database 1:10,000: rivers, streams and shoreline;
+    lakes, river and coastal water areas and wetlands; dams, wharves, locks and breakwaters; rapids; rocks
+    and falls. Pick which types; each is saved as its own GeoPackage + CSV, with names and CGVD2013
+    elevations.
+  - **NS lidar tiles** – the province's DataLocator Elevation Explorer index: 1 km point-cloud (LAZ) tiles
+    and 1:10,000 map-sheet rasters (bare-earth DEM, DSM, hillshade, canopy height, intensity, slope,
+    aspect) covering the area, with project, year flown, resolution, vertical datum and file name. The files
+    themselves are downloaded from the Elevation Explorer (right-click the result › *Open Elevation
+    Explorer*).
 - The list is saved locally and **refreshed automatically** when older than the set number of days (default
   7). **Refresh now** forces it; new collections are **bold**.
 - **Right-click** a source to turn its whole catalog off or remove the catalog. **Add catalog URL…** for any
