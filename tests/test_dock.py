@@ -14,6 +14,7 @@ from census_fake import CensusHttp, chsp_zip
 from property_fake import PropertyHttp
 from nsgi_fake import NsgiHttp
 from nrcan_fake import NrcanHttp
+from geoca_fake import GeoHttp
 import functools, http.server, threading
 _pc = tempfile.mkdtemp()
 _d = _os.path.join(_pc, "pointclouds_nuagespoints/HC/Halifax_County_Inland_2018")
@@ -30,6 +31,7 @@ from globetrotter.widgets import CHECKED, UNCHECKED, USER
 
 S, C, P, N = FakeHttp(), CensusHttp(n=40), PropertyHttp(nb=300, ns=25), NsgiHttp(wet_lines=50)
 R = NrcanHttp(extents=12, tiles=3)
+G = GeoHttp(hrm_permits=40)
 
 
 class Mixed:  # routes each request to the right fake service
@@ -40,6 +42,9 @@ class Mixed:  # routes each request to the right fake service
             return P.get_json(url)
         if "nsgiwa" in url:
             return N.get_json(url)
+        if any(k in url for k in ("gsc_", "chn_en", "maps-cartes.ec.gc.ca", "api.weather.gc.ca", "arcgis.com/sharing",
+                                  "services2.arcgis.com/11XBiaBYA9Ep0yNJ", "found.example")):
+            return G.get_json(url)
         if "maps-cartes.services.geo.ca" in url:
             return R.get_json(url)
         return S.get_json(url)
@@ -152,6 +157,9 @@ print("point clouds:", pcs, [_os.path.getsize(_os.path.join(out, "Point_clouds",
 fe = QgsVectorLayer(_os.path.join(out, "NRCan_flood_Flood_extents_mapped_from_satellite_2005_now.gpkg"), "fe", "ogr")
 print("flood extents gpkg:", fe.isValid(), fe.featureCount())
 print("nfhdl gpkg:", _os.path.exists(_os.path.join(out, "NRCan_flood_Flood_hazard_map_inventory_NFHDL.gpkg")))
+print("hrm permits gpkg:", QgsVectorLayer(_os.path.join(out, "Permits_Halifax_HRM.gpkg"), "p", "ogr").featureCount(),
+      "| hrm zoning:", QgsVectorLayer(_os.path.join(out, "Zoning_Halifax_HRM.gpkg"), "z", "ogr").featureCount())
+print("hydro gpkg:", QgsVectorLayer(_os.path.join(out, "Hydrometric_stations_peak_flows_stations.gpkg"), "h", "ogr").featureCount())
 print("layers on map:", sorted(l.name() for l in QgsProject.instance().mapLayers().values()))
 
 # ---------------- untick categories: only imagery searched
@@ -177,7 +185,7 @@ more = kids[-1]
 print("before:", sum(not k.isHidden() for k in kids[:-1]), "shown |", more.text(0), "| hidden:", more.isHidden())
 d._results_clicked(more, 0)
 print("after:", sum(not k.isHidden() for k in kids[:-1]), "shown | more hidden:", more.isHidden())
-for k in ("nswater", "nslidar"):
+for k in ("nswater", "nslidar", "municipal", "hydrometric"):
     w = d._special_panel(k); boxes = w.findChildren(sourcesmod.QCheckBox)
     boxes[-1].setChecked(not boxes[-1].isChecked())
     print(k, "panel:", len(boxes), "options, saved:", d.store.special_settings(k))

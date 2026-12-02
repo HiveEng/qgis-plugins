@@ -62,6 +62,21 @@ Then click the toolbar icon (or Web → GlobeTrotter). Works on QGIS 3.22 to 3.4
     lakes, river and coastal water areas and wetlands; dams, wharves, locks and breakwaters; rapids; rocks
     and falls. Pick which types; each is saved as its own GeoPackage + CSV, with names and CGVD2013
     elevations.
+  - **Municipal building permits & zoning** – official public layers from Quispamsis, Halifax (HRM),
+    Saint John, Wolfville, the Miramichi region and Cape Breton (permits and zoning), and Moncton,
+    Rothesay, Fredericton, Riverview, Edmundston, Kentville, Kings County, East Hants and Summerside
+    (zoning). Each town's fields are mapped to common columns (permit number, type, status, dates,
+    address, PID, value, zone, description); everything else is kept in *Other fields*. Permits default
+    to open + last 12 months. Where no official layer covers the area, ArcGIS Online is searched for other
+    towns' public layers, marked *unverified*.
+  - **Geology (GSC, via GEO.ca)** – national surficial geology, an index of detailed GSC surficial maps
+    with download links, and 1:5,000,000 bedrock geology.
+  - **Environmental constraints (ECCC)** – protected and conserved areas (CPCAD), SARA critical
+    habitat, and NPRI reporting facilities.
+  - **Canadian Hydrospatial Network** – flowlines, waterbodies and catchments with drainage areas.
+  - **Hydrometric stations** – Water Survey of Canada gauges with drainage area, plus each station's
+    annual peak flows and levels (max and mean added to the station).
+  - **Climate stations** – ECCC stations with period of record and whether normals exist.
   - **NRCan flood data** – open-water flood extents mapped from satellites by NRCan's Emergency Geomatics
     Service (archive since 2005 plus the current year), historical flood events (dates, cause, evacuations,
     deaths), and the Canada Flood Map Inventory – NRCan's published National Flood Hazard Data Layer (NFHDL) – (where a flood hazard map exists, its owner and how to get

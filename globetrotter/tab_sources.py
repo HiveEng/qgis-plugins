@@ -14,7 +14,7 @@ from qgis.PyQt.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from . import census, earthdata, nrcan, nsgi, special
+from . import census, earthdata, federal, municipal, nrcan, nsgi, special
 from .categories import CATEGORIES, KEYWORDS, LABEL, SPECIAL, collection_category
 from .net import QgisHttp
 from .widgets import CHECKABLE, CHECKED, CUSTOM_MENU, PARTIAL, STRETCH, TO_CONTENTS, UNCHECKED, USER, _e
@@ -254,8 +254,31 @@ class SourcesTab:
                 lambda _i: (st.__setitem__("shade", self.census_shade.currentData()), self.store.save()))
             form.addRow("Shade by", self.census_shade)
             self._refresh_census_panel()
-        elif key in ("nswater", "nslidar", "nrcanflood", "nrcanpc"):
-            if key == "nswater":
+        elif key in ("nswater", "nslidar", "nrcanflood", "nrcanpc") + special.GENERIC:
+            extra = None
+            if key == "municipal":
+                opts = [("permits", "Building permits"), ("zoning", "Zoning")]
+                attr, default, title = "parts", ["permits", "zoning"], "Layers"
+                towns = sorted({r[0] for r in municipal.REGISTRY.values()})
+                note = ("Official layers from: " + ", ".join(towns) + ". Elsewhere, ArcGIS Online is searched for "
+                        "other towns' public layers; those are marked 'unverified' because anyone can publish a "
+                        "copy. Each town's own fields are kept in 'Other fields'.")
+                extra = "municipal"
+            elif key in special.GENERIC:
+                opts = federal.part_options(key)
+                attr, default, title = "parts", federal.DEFAULTS[key], "Layers"
+                note = {"geology": "Surficial geology is the GSC's national compilation; the detailed-maps layer shows "
+                                   "where a larger-scale GSC map exists, with its download link. Bedrock is 1:5,000,000.",
+                        "chn": "Canada's newer national hydrography, with catchment areas. Coverage is being released "
+                               "region by region; Nova Scotia is covered.",
+                        "hydrometric": "Water Survey of Canada gauges. 'Annual peak flows & levels' reads each station's "
+                                       "record (up to 60 stations, largest first) and adds max and mean annual peak "
+                                       "flow to the station.",
+                        "climate_stn": "Every ECCC climate station in the area with its period of record. Use the "
+                                       "station page link for data; IDF curves are on ECCC's climate data site.",
+                        "envcon": "Protected and conserved areas (CPCAD), SARA critical habitat (some sensitive "
+                                  "sites are withheld by ECCC), and NPRI facilities for the latest reporting year."}[key]
+            elif key == "nswater":
                 opts = [(k, label) for k, _l, _g, label in nsgi.WATER_LAYERS]
                 attr, default, title = "layers", nsgi.WATER_DEFAULT, "Layers"
                 note = ("Nova Scotia Topographic Database, 1:10,000. Each ticked type is saved as its own "
@@ -285,16 +308,28 @@ class SourcesTab:
                     cb.setChecked(st.get(k, True))
                     cb.toggled.connect(lambda on, k=k: (st.__setitem__(k, on), self.store.save()))
                 else:
-                    cb.setChecked(k in set(st.get(attr) or default))
+                    cb.setChecked(k in set(st[attr] if attr in st else default))
 
                     def toggled(on, k=k, attr=attr, default=default, opts=opts):
-                        cur = set(st.get(attr) or default)
+                        cur = set(st[attr] if attr in st else default)
                         (cur.add if on else cur.discard)(k)
                         st[attr] = [o for o, _l in opts if o in cur]
                         self.store.save()
                     cb.toggled.connect(toggled)
                 grid.addWidget(cb, i // 2, i % 2)
             form.addRow(title, grid)
+            if extra == "municipal":
+                period = QComboBox()
+                for k, (label, _d) in municipal.PERIODS.items():
+                    period.addItem(label, k)
+                period.setCurrentIndex(max(0, period.findData(st.get("period", "open_12m"))))
+                period.currentIndexChanged.connect(
+                    lambda _i, c=period: (st.__setitem__("period", c.currentData()), self.store.save()))
+                form.addRow("Permits", period)
+                disc = QCheckBox("Search ArcGIS Online for other towns (unverified)")
+                disc.setChecked(st.get("discover", True))
+                disc.toggled.connect(lambda on: (st.__setitem__("discover", on), self.store.save()))
+                form.addRow("", disc)
             n = QLabel(note)
             n.setWordWrap(True)
             n.setStyleSheet("color: gray")

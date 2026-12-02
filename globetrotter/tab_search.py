@@ -27,7 +27,7 @@ RCOLS = ["Name", "Date", "Cloud", "Pixel", "Satellite", "Source", "File"]
 R_NAME, R_DATE, R_CLOUD, R_GSD, R_SAT, R_SRC, R_FILE = range(len(RCOLS))
 SHOW_FIRST = 3  # scenes shown per collection before "Show N more"
 YES = _e(QMessageBox, "Yes", "StandardButton.Yes")
-GEAR = {"people", "property", "water", "elevation"}  # categories with settings on the Sources tab
+GEAR = {"people", "property", "water", "elevation", "landcover", "climate"}  # categories with settings on the Sources tab
 
 
 def short_catalog(cat):

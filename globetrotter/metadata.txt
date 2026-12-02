@@ -5,7 +5,7 @@ qgisMaximumVersion=4.99
 supportsQt6=True
 description=Draw an area, list every image and dataset available for it, and download them clipped and georeferenced.
 about=Searches STAC catalogs (Microsoft Planetary Computer, Element 84 Earth Search, NRCan Datacube and EODMS, NASA Earthdata, or any STAC API you add) for imagery, aerial photos, elevation and land cover inside an area you draw. Results can be streamed straight into QGIS or downloaded clipped and reprojected as GeoTIFF, plus JPEG + world file + AutoCAD script for CAD. The Sources tab keeps a searchable list of every catalog and collection, refreshed automatically, and the Satellites tab gives each satellite's fact sheet and live orbit. No extra Python packages needed.
-version=2.2.1
+version=2.3.0
 author=Hive Engineering
 email=
 homepage=https://github.com/HiveEng/qgis-plugins
@@ -17,7 +17,8 @@ icon=icon.svg
 experimental=False
 deprecated=False
 hasProcessingProvider=no
-changelog=2.2.1 The Canada Flood Map Inventory is labelled as NRCan's National Flood Hazard Data Layer (NFHDL) and found by searching "NFHDL" in Sources.
+changelog=2.3.0 Municipal building permits and zoning (official layers for 15 Maritime municipalities, plus an ArcGIS Online search for other towns, marked unverified) under Property. From GEO.ca: GSC surficial and bedrock geology and environmental constraints (protected areas, critical habitat, NPRI) under Land cover; Canadian Hydrospatial Network and hydrometric stations with annual peak flows under Water; ECCC climate stations under Climate.
+    2.2.1 The Canada Flood Map Inventory is labelled as NRCan's National Flood Hazard Data Layer (NFHDL) and found by searching "NFHDL" in Sources.
     2.2.0 NRCan flood data under Water: satellite-mapped flood extents since 2005, historical flood events, and the Canada Flood Map Inventory. CanElevation lidar point clouds under Elevation, downloaded as .copc.laz and added to the map. HRDEM now picks the bare-earth DTM first.
     2.1.0 Nova Scotia: NSTDB 1:10,000 water features (rivers, streams, shoreline, lakes, wetlands, dams, wharves, rapids) under Water, and the provincial lidar tile index (DEM, DSM, point cloud and other products, with year, resolution and file name) under Elevation.
     2.0.0 Redesigned Search tab: categories, one Search for everything, results grouped category → collection → scene with Show more, filters and right-click menu, collapsible Download. Census and property moved into Sources with their settings. New source: StatCan median assessed value by municipality.

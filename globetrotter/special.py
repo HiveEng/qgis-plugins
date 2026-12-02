@@ -10,7 +10,7 @@ import os
 from osgeo import ogr
 from qgis.core import QgsFeature, QgsGeometry, QgsVectorLayer
 
-from . import census, chsp, nrcan, nsgi
+from . import census, chsp, federal, municipal, nrcan, nsgi
 from . import property as property_data
 from .categories import SPECIAL
 from .widgets import field, shade
@@ -28,12 +28,19 @@ SHADE_OPTIONS = {
     "nslidar": [],
     "nrcanflood": [],
     "nrcanpc": [],
+    "municipal": [],
+    "geology": [],
+    "chn": [],
+    "hydrometric": [],
+    "climate_stn": [],
+    "envcon": [],
 }
+GENERIC = ("municipal", "geology", "chn", "hydrometric", "climate_stn", "envcon")
 
 
 def applies(key, bbox):
     inside_canada = not (bbox[2] < CANADA[0] or bbox[0] > CANADA[2] or bbox[3] < CANADA[1] or bbox[1] > CANADA[3])
-    if key in ("census", "chsp", "nrcanflood", "nrcanpc"):
+    if key in ("census", "chsp", "nrcanflood", "nrcanpc") + GENERIC:
         return inside_canada, "" if inside_canada else "outside Canada"
     prov = property_data.provinces_for(bbox)
     want = "NB" if key == "nb" else "NS"  # ns, nswater, nslidar
@@ -82,6 +89,17 @@ def fetch(key, http, bbox, settings, cache_dir, cancelled=None, progress=None, l
         kinds = sum(1 for v in parts.values() if v)
         return {"key": key, "count": n, "parts": parts,
                 "summary": f"NS topographic water (1:10,000) · {n:,} features in {kinds} layer{'s' * (kinds != 1)}"}
+    if key == "municipal":
+        parts = municipal.fetch(http, bbox, settings.get("parts", ["permits", "zoning"]),
+                                settings.get("period", "open_12m"), settings.get("discover", True),
+                                cancelled=cancelled, progress=progress, log=log)
+        specs = municipal.payload_layers(parts)
+        return {"key": key, "count": sum(len(l["rows"]) for l in specs), "layers": specs,
+                "summary": municipal.summary(parts)}
+    if key in GENERIC:
+        specs = federal.fetch(key, http, bbox, settings.get("parts"), cancelled=cancelled, progress=progress, log=log)
+        return {"key": key, "count": sum(len(l["rows"]) for l in specs), "layers": specs,
+                "summary": federal.summary(key, specs)}
     if key == "nrcanflood":
         parts = nrcan.fetch_flood(http, bbox, settings.get("parts"), cancelled=cancelled, progress=progress)
         return {"key": key, "count": sum(len(v) for v in parts.values()), "parts": parts,
@@ -129,9 +147,73 @@ def census_shade_options(codes):
     return [(name, f) for _c, f, name in census_fields(codes)]
 
 
+def build_layer(spec):
+    """Memory layer from a QGIS-free layer spec (arcgis.py)."""
+    lyr, pr = _make(spec["geom"], spec["name"], spec["fields"], spec.get("attribution", ""))
+    feats = []
+    multi = spec["geom"].startswith("Multi")
+    for r in spec["rows"]:
+        g = _geom(r["geometry"])
+        if g is None or g.isNull():
+            continue
+        if multi:
+            g.convertToMultiType()
+        q = QgsFeature(lyr.fields())
+        q.setGeometry(g)
+        q.setAttributes([r["values"].get(n) for n, _t, _a in spec["fields"]])
+        feats.append(q)
+    pr.addFeatures(feats)
+    lyr.updateExtents()
+    _spec_style(lyr, spec.get("style") or {})
+    return lyr
+
+
+PALETTE = ["31,120,180", "51,160,44", "227,26,28", "255,127,0", "106,61,154", "177,89,40", "166,206,227",
+           "178,223,138", "251,154,153", "253,191,111", "202,178,214", "255,255,153", "120,120,120"]
+
+
+def _rgba(c, alpha):
+    p = [x.strip() for x in str(c).split(",")]
+    return ",".join(p[:3] + [p[3] if len(p) > 3 else str(alpha)])
+
+
+def _symbol(geom_type, color, style):
+    from qgis.core import QgsFillSymbol, QgsLineSymbol, QgsMarkerSymbol
+    if "Polygon" in geom_type:
+        if style.get("kind") == "outline":
+            return QgsFillSymbol.createSimple({"color": "0,0,0,0", "outline_color": _rgba(color, 255),
+                                               "outline_width": "0.4"})
+        return QgsFillSymbol.createSimple({"color": _rgba(color, 120),
+                                           "outline_color": _rgba(style.get("outline", color), 255),
+                                           "outline_width": "0.2"})
+    if "Line" in geom_type:
+        return QgsLineSymbol.createSimple({"color": _rgba(color, 255), "width": style.get("width", "0.4")})
+    return QgsMarkerSymbol.createSimple({"name": style.get("shape", "circle"), "color": _rgba(color, 255),
+                                         "size": "2.6", "outline_color": "255,255,255,255"})
+
+
+def _spec_style(lyr, style):
+    from qgis.core import QgsCategorizedSymbolRenderer, QgsRendererCategory, QgsWkbTypes
+    name = QgsWkbTypes.displayString(lyr.dataProvider().wkbType())
+    if style.get("kind") == "categorized":
+        idx = lyr.fields().indexOf(style["field"])
+        values = sorted({str(f[idx]) if f[idx] not in (None, "") else "" for f in lyr.getFeatures()}) if idx >= 0 else []
+        if 0 < len(values) <= 40:
+            cats = [QgsRendererCategory(v, _symbol(name, PALETTE[i % len(PALETTE)], style), v or "(blank)")
+                    for i, v in enumerate(values)]
+            lyr.setRenderer(QgsCategorizedSymbolRenderer(style["field"], cats))
+            return
+        color = PALETTE[0]
+    else:
+        color = style.get("color", PALETTE[0])
+    lyr.renderer().setSymbol(_symbol(name, color, style))
+
+
 def layers(payload, settings):
     """All map layers for a payload (most sources give one; NS water gives one per feature type)."""
     key = payload["key"]
+    if "layers" in payload:
+        return [build_layer(s) for s in payload["layers"] if s["rows"]]
     if key == "nswater":
         out = []
         for k, _lid, gtype, label in nsgi.WATER_LAYERS:
@@ -327,6 +409,13 @@ def layer(payload, settings):
         lyr.renderer().setSymbol(QgsFillSymbol.createSimple(
             {"color": "228,26,28,20", "outline_color": "228,26,28,220", "outline_width": "0.3"}))
         return lyr
+    elif "layers" in payload:
+        built = layers(payload, settings)
+        if built:
+            return built[0]
+        spec = dict(payload["layers"][0]) if payload["layers"] else {
+            "name": default_name(key), "geom": "Point", "fields": [("note", str, "Note")], "rows": []}
+        return build_layer(spec)
     elif key in ("nswater", "nrcanflood"):
         return layers(payload, settings)[0]
     else:
