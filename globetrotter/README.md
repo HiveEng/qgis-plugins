@@ -62,6 +62,16 @@ Then click the toolbar icon (or Web → GlobeTrotter). Works on QGIS 3.22 to 3.4
     lakes, river and coastal water areas and wetlands; dams, wharves, locks and breakwaters; rapids; rocks
     and falls. Pick which types; each is saved as its own GeoPackage + CSV, with names and CGVD2013
     elevations.
+  - **Nova Scotia provincial layers (NSGI map services)** – five sources, each with a layer picker:
+    *property parcels (NSPRD, PID), civic numbers, building footprints, survey control (NSCRS)*;
+    *flood risk areas, plus high-water coastline and projected coastal flooding – current day, worst
+    case 2050 and 2100*; *watersheds (primary → sub-tertiary), NS Hydrographic Network, registered public
+    drinking-water supplies, wet-areas mapping*; *surficial aquifers, arsenic risk for wells, forest soil
+    types, ecodistricts, protected areas, wilderness areas, geoheritage sites*; *NSTDB 1:10,000
+    buildings, structures, utilities, land cover, designated areas, spot elevations, NS Road Network,
+    and hillshade / slope / aspect*. Layers the province publishes only as map images (coastal flooding,
+    coastline, wetness index, hillshade, slope) are rendered for your area and saved as GeoTIFF (UTM 20N)
+    under *NS_raster_maps* on Download.
   - **Municipal building permits & zoning** – official public layers from Quispamsis, Halifax (HRM),
     Saint John, Wolfville, the Miramichi region and Cape Breton (permits and zoning), and Moncton,
     Rothesay, Fredericton, Riverview, Edmundston, Kentville, Kings County, East Hants and Summerside

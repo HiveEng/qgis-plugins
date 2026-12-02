@@ -15,7 +15,9 @@ from property_fake import PropertyHttp
 from nsgi_fake import NsgiHttp
 from nrcan_fake import NrcanHttp
 from geoca_fake import GeoHttp
+from nsprov_fake import NsProvHttp
 import functools, http.server, threading
+from osgeo import gdal
 _pc = tempfile.mkdtemp()
 _d = _os.path.join(_pc, "pointclouds_nuagespoints/HC/Halifax_County_Inland_2018")
 _os.makedirs(_d)
@@ -32,6 +34,7 @@ from globetrotter.widgets import CHECKED, UNCHECKED, USER
 S, C, P, N = FakeHttp(), CensusHttp(n=40), PropertyHttp(nb=300, ns=25), NsgiHttp(wet_lines=50)
 R = NrcanHttp(extents=12, tiles=3)
 G = GeoHttp(hrm_permits=40)
+V = NsProvHttp()
 
 
 class Mixed:  # routes each request to the right fake service
@@ -40,8 +43,10 @@ class Mixed:  # routes each request to the right fake service
             return C.get_json(url)
         if "GeoNB" in url or "thedatazone" in url:
             return P.get_json(url)
-        if "nsgiwa" in url:
+        if "nsgiwa" in url and ("NSTDB_10k_Water" in url or "LIDAR_ELEVATION" in url):
             return N.get_json(url)
+        if "nsgiwa" in url:
+            return V.get_json(url)
         if any(k in url for k in ("gsc_", "chn_en", "maps-cartes.ec.gc.ca", "api.weather.gc.ca", "arcgis.com/sharing",
                                   "services2.arcgis.com/11XBiaBYA9Ep0yNJ", "found.example")):
             return G.get_json(url)
@@ -51,7 +56,7 @@ class Mixed:  # routes each request to the right fake service
 
     def post_json(self, url, body): return S.post_json(url, body)
     def get_text(self, url, accept=None): return C.get_text(url, accept)
-    def get_bytes(self, url): return chsp_zip()
+    def get_bytes(self, url): return V.get_bytes(url) if "nsgiwa" in url else chsp_zip()
 
 
 for mod in (dockmod, searchmod, sourcesmod):
@@ -160,6 +165,9 @@ print("nfhdl gpkg:", _os.path.exists(_os.path.join(out, "NRCan_flood_Flood_hazar
 print("hrm permits gpkg:", QgsVectorLayer(_os.path.join(out, "Permits_Halifax_HRM.gpkg"), "p", "ogr").featureCount(),
       "| hrm zoning:", QgsVectorLayer(_os.path.join(out, "Zoning_Halifax_HRM.gpkg"), "z", "ogr").featureCount())
 print("hydro gpkg:", QgsVectorLayer(_os.path.join(out, "Hydrometric_stations_peak_flows_stations.gpkg"), "h", "ogr").featureCount())
+nsr = sorted(_os.listdir(_os.path.join(out, "NS_raster_maps")))
+print("ns rasters:", nsr, [gdal.Open(_os.path.join(out, "NS_raster_maps", f)).RasterXSize for f in nsr])
+print("ns parcels gpkg:", QgsVectorLayer(_os.path.join(out, "NS_property_parcels_addresses_survey_control_Property_parcels_NSPRD_PID.gpkg"), "p", "ogr").featureCount())
 print("layers on map:", sorted(l.name() for l in QgsProject.instance().mapLayers().values()))
 
 # ---------------- untick categories: only imagery searched

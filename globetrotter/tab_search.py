@@ -17,7 +17,7 @@ from qgis.PyQt.QtWidgets import (
     QPushButton, QSpinBox, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from . import earthdata, export, nsgi, satellites, special, stac
+from . import earthdata, export, nsgi, nsprov, satellites, special, stac
 from .categories import CATEGORIES, LABEL, SPECIAL, item_category
 from .net import QgisHttp, qt_map
 from .widgets import (CHECKABLE, CHECKED, CUSTOM_MENU, DIR_MODE, EXTENDED, INTERACTIVE, PARTIAL, SETTINGS, STRETCH,
@@ -851,7 +851,7 @@ class SearchTab:
         whole = [(u, os.path.join(out_dir, rel)) for key in sp
                  for u, rel in special.files(self.special_results[key], self.special_settings_used.get(key, {}))]
         whole = [(u, p) for u, p in whole if not os.path.exists(p)]  # already downloaded earlier
-        if len(whole) > 25 and QMessageBox.question(
+        if sum(1 for u, _p in whole if isinstance(u, str)) > 25 and QMessageBox.question(
                 self, "Point clouds", f"Download {len(whole)} point-cloud files? Each is often 50–500 MB. "
                 "(Untick 'Download the point-cloud files' in Sources to save just the tile outlines.)") != YES:
             whole = []
@@ -898,8 +898,12 @@ class SearchTab:
                     break
                 i = len(imgs) + j
                 try:
-                    export.download_file(u, path, progress=lambda f, i=i: task.setProgress(100 * (i + f) / n),
-                                         cancelled=task.isCanceled)
+                    prog = lambda f, i=i: task.setProgress(100 * (i + f) / n)
+                    if isinstance(u, dict):  # map-service raster rendered for the area (NS provincial layers)
+                        os.makedirs(os.path.dirname(path), exist_ok=True)
+                        nsprov.export_raster(QgisHttp(), u, path, progress=prog, cancelled=task.isCanceled)
+                    else:
+                        export.download_file(u, path, progress=prog, cancelled=task.isCanceled)
                     done_files.append(path)
                 except Exception as e:
                     errors.append(f"{os.path.basename(path)}: {e}")

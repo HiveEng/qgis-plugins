@@ -10,7 +10,7 @@ import os
 from osgeo import ogr
 from qgis.core import QgsFeature, QgsGeometry, QgsVectorLayer
 
-from . import census, chsp, federal, municipal, nrcan, nsgi
+from . import census, chsp, federal, municipal, nrcan, nsgi, nsprov
 from . import property as property_data
 from .categories import SPECIAL
 from .widgets import field, shade
@@ -34,6 +34,11 @@ SHADE_OPTIONS = {
     "hydrometric": [],
     "climate_stn": [],
     "envcon": [],
+    "nsparcels": [],
+    "nsflood": [],
+    "nshydro": [],
+    "nsground": [],
+    "nstopo": [],
 }
 GENERIC = ("municipal", "geology", "chn", "hydrometric", "climate_stn", "envcon")
 
@@ -43,7 +48,7 @@ def applies(key, bbox):
     if key in ("census", "chsp", "nrcanflood", "nrcanpc") + GENERIC:
         return inside_canada, "" if inside_canada else "outside Canada"
     prov = property_data.provinces_for(bbox)
-    want = "NB" if key == "nb" else "NS"  # ns, nswater, nslidar
+    want = "NB" if key == "nb" else "NS"  # ns, nswater, nslidar, nsprov.KEYS
     return want in prov, "" if want in prov else f"not in {'New Brunswick' if want == 'NB' else 'Nova Scotia'}"
 
 
@@ -96,6 +101,10 @@ def fetch(key, http, bbox, settings, cache_dir, cancelled=None, progress=None, l
         specs = municipal.payload_layers(parts)
         return {"key": key, "count": sum(len(l["rows"]) for l in specs), "layers": specs,
                 "summary": municipal.summary(parts)}
+    if key in nsprov.KEYS:
+        res = nsprov.fetch(key, http, bbox, settings.get("parts"), cancelled=cancelled, progress=progress, log=log)
+        return {"key": key, "count": sum(len(l["rows"]) for l in res["layers"]) + len(res["rasters"]),
+                "layers": res["layers"], "rasters": res["rasters"], "summary": nsprov.summary(key, res)}
     if key in GENERIC:
         specs = federal.fetch(key, http, bbox, settings.get("parts"), cancelled=cancelled, progress=progress, log=log)
         return {"key": key, "count": sum(len(l["rows"]) for l in specs), "layers": specs,
@@ -260,6 +269,8 @@ def layers(payload, settings):
 
 def files(payload, settings):
     """[(url, relative path)] of whole files a source downloads alongside its layer (point clouds)."""
+    if payload.get("rasters"):
+        return [(job, os.path.join("NS_raster_maps", export_safe(job["name"]) + ".tif")) for job in payload["rasters"]]
     if payload["key"] == "nrcanpc" and settings.get("download_files", True):
         return [(t["values"]["url"], os.path.join("Point_clouds", export_safe(t["values"]["project"]),
                                                   t["values"]["file_name"])) for t in payload["tiles"]]

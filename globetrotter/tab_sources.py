@@ -14,7 +14,7 @@ from qgis.PyQt.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from . import census, earthdata, federal, municipal, nrcan, nsgi, special
+from . import census, earthdata, federal, municipal, nrcan, nsgi, nsprov, special
 from .categories import CATEGORIES, KEYWORDS, LABEL, SPECIAL, collection_category
 from .net import QgisHttp
 from .widgets import CHECKABLE, CHECKED, CUSTOM_MENU, PARTIAL, STRETCH, TO_CONTENTS, UNCHECKED, USER, _e
@@ -254,7 +254,7 @@ class SourcesTab:
                 lambda _i: (st.__setitem__("shade", self.census_shade.currentData()), self.store.save()))
             form.addRow("Shade by", self.census_shade)
             self._refresh_census_panel()
-        elif key in ("nswater", "nslidar", "nrcanflood", "nrcanpc") + special.GENERIC:
+        elif key in ("nswater", "nslidar", "nrcanflood", "nrcanpc") + special.GENERIC + nsprov.KEYS:
             extra = None
             if key == "municipal":
                 opts = [("permits", "Building permits"), ("zoning", "Zoning")]
@@ -264,6 +264,18 @@ class SourcesTab:
                         "other towns' public layers; those are marked 'unverified' because anyone can publish a "
                         "copy. Each town's own fields are kept in 'Other fields'.")
                 extra = "municipal"
+            elif key in nsprov.KEYS:
+                opts = nsprov.part_options(key)
+                attr, default, title = "parts", nsprov.defaults(key), "Layers"
+                note = ("Province of Nova Scotia map services. Raster maps (marked 'raster') are rendered images "
+                        "of the province's layer, clipped to your area and saved as GeoTIFF (UTM 20N) on Download. "
+                        "Vector layers are saved as GeoPackage + CSV.")
+                if key == "nsparcels":
+                    note += (" Survey-control points carry the station number and condition; take published coordinates "
+                             "from the NSCRS station report, not the map position.")
+                if key == "nsflood":
+                    note += (" Coastal flooding: the province's projected current-day, 2050 and 2100 worst-case flood "
+                             "extents above the highest high tide.")
             elif key in special.GENERIC:
                 opts = federal.part_options(key)
                 attr, default, title = "parts", federal.DEFAULTS[key], "Layers"
